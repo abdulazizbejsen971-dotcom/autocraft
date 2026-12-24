@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.png binary
+src/font.js linguist-vendored
+src/dxfbase.js linguist-vendored
+app/examples.js linguist-generated

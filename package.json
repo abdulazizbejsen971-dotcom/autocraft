@@ -1,0 +1,17 @@
+{
+  "name": "autocraft-cad",
+  "version": "1.1.0",
+  "description": "Чертёжная программа по ГОСТ для человека и нейронки: окно в браузере, консоль, MCP сервер, DXF для AutoCAD, PDF",
+  "keywords": ["cad", "dxf", "gost", "mcp", "drafting", "autocad", "ai", "чертёж", "гост"],
+  "license": "GPL-3.0-or-later",
+  "main": "autocraft.js",
+  "bin": { "autocraft": "autocraft.js" },
+  "files": ["autocraft.js", "src", "app", "examples", "LICENSE", "THIRD-PARTY.md"],
+  "scripts": {
+    "test": "node test/test.js && node test/mcp.js",
+    "fuzz": "node test/fuzz.js",
+    "build": "node build.js",
+    "format": "npx prettier@3 --write \"**/*.js\""
+  },
+  "engines": { "node": ">=18" }
+}

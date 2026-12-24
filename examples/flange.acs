@@ -1,0 +1,61 @@
+// AutoCraft: фланец, главный вид в разрезе и вид слева
+LET D = 160     // наружный диаметр
+LET D1 = 125    // окружность отверстий
+LET d1 = 14     // отверстия
+LET n = 6
+LET Ds = 80     // ступица
+LET d0 = 50     // центральное отверстие
+LET b = 16      // толщина диска
+LET H = 46      // полная высота
+LET cx = 300
+LET cy = 180
+LET x0 = 90
+// масса стали: объём диска, ступицы, минус отверстия, мм3 на 7,85e-6
+LET m = pi/4 * (D^2*b + Ds^2*(H-b) - d0^2*H - n*d1^2*b) * 7.85 / 1000000
+SHEET A3 form=1 code="АК.01.01.001" title="Фланец" material="Ст3 ГОСТ 380-2005" mass=str(m,1) scale="1:1" stage="У" sheet="" sheets=1 org="Пример AutoCraft"
+// ── Вид слева ──
+LAYER Основная
+CIRCLE cx,cy D/2
+CIRCLE cx,cy Ds/2
+CIRCLE cx,cy d0/2
+h = CIRCLE cx,cy+D1/2 d1/2
+POLAR h n cx,cy
+LAYER Осевая
+CIRCLE cx,cy D1/2
+LINE cx-D/2-5,cy cx+D/2+5,cy
+LINE cx,cy-D/2-5 cx,cy+D/2+5
+FOR a IN [30, 150, 210, 330]
+  LINE cx+(D1/2-10)*cos(a),cy+(D1/2-10)*sin(a) cx+(D1/2+10)*cos(a),cy+(D1/2+10)*sin(a)
+END
+// ── Разрез А-А: верхняя половина, затем зеркало ──
+LAYER Основная
+LET r = 4
+k = PLINE x0,cy+d0/2+2 x0+2,cy+d0/2 x0+H-2,cy+d0/2 x0+H,cy+d0/2+2 x0+H,cy+Ds/2-2 x0+H-2,cy+Ds/2 x0+b,cy+Ds/2 x0+b,cy+D/2-2 x0+b-2,cy+D/2 x0+2,cy+D/2 x0,cy+D/2-2 C
+FILLET r AT x0+b+15,cy+Ds/2 x0+b,cy+Ds/2+15
+o1 = LINE x0,cy+D1/2-d1/2 x0+b,cy+D1/2-d1/2
+o2 = LINE x0,cy+D1/2+d1/2 x0+b,cy+D1/2+d1/2
+e1 = LINE x0+2,cy+d0/2 x0+2,cy
+e2 = LINE x0+H-2,cy+d0/2 x0+H-2,cy
+e3 = LINE x0,cy+d0/2+2 x0,cy
+e4 = LINE x0+H,cy+d0/2+2 x0+H,cy
+MIRROR k o1 o2 e1 e2 e3 e4 x0,cy x0+10,cy
+FOR s IN [1, -1]
+  HATCH AT x0+H-12,cy+s*(d0/2+6) sp=2.5
+  HATCH AT x0+8,cy+s*(D/2-5) sp=2.5
+END
+LAYER Осевая
+LINE x0-5,cy x0+H+5,cy
+LINE x0-4,cy+D1/2 x0+b+4,cy+D1/2
+LINE x0-4,cy-D1/2 x0+b+4,cy-D1/2
+// ── Размеры ──
+DIM x0,cy-D/2+2 x0+b,cy-D/2+2 x0+5,cy-D/2-12 H
+DIM x0,cy-D/2+2 x0+H,cy-Ds/2+2 x0+20,cy-D/2-22 H
+DIM x0+H-2,cy-Ds/2 x0+H-2,cy+Ds/2 x0+H+24,cy V txt="Ø<>h11"
+DIM x0+H-2,cy-d0/2 x0+H-2,cy+d0/2 x0+H+13,cy V txt="Ø<>H7"
+DIM x0+2,cy-D/2 x0+2,cy+D/2 x0-24,cy V txt="Ø<>"
+DIMDIA cx,cy D1/2 cx+30,cy-52 tp=cx,cy
+DIMDIA cx+D1/2*cos(30),cy+D1/2*sin(30) d1/2 cx+90,cy+74 txt="<> {n} отв."
+DIMRAD AT x0+b+1.2,cy+Ds/2+1.2 x0+b+14,cy+Ds/2+14
+LEADER x0+1,cy+D/2-1 x0-10,cy+D/2+12 "2×45°\n6 фасок"
+TEXT 25,55 "1. Неуказанные предельные отклонения размеров: H14, h14, ±IT14/2.\n2. Острые кромки притупить." h=5 al=tl w=190
+CHECK
