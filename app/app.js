@@ -1973,6 +1973,179 @@
   };
   $('showHelp').onclick = help;
 
+  /* ───────── Расчёт щита ───────── */
+  const PTYPES = [
+      ['свет', 'Свет'],
+      ['розетки', 'Розетки'],
+      ['нагрев', 'Плита, бойлер'],
+      ['кондиционер', 'Кондиционер'],
+      ['двигатель', 'Двигатель, насос'],
+      ['прочее', 'Прочее'],
+    ],
+    PTOP = [
+      ['name', 'Имя щита', 'ЩР-1', 1],
+      ['ph', 'Фаз', 3, 0, [[3, '3 фазы, 380 В'], [1, '1 фаза, 220 В']]],
+      ['len', 'Кабель до щита, м', 18],
+      ['lay', 'Где проложен', 'air', 1, [['air', 'по зданию'], ['earth', 'в земле']]],
+      ['ks', 'Коэф. спроса Kс', 0.6],
+      ['lim', 'Разрешено, кВт', ''],
+      ['ik1', 'Iк1 в начале кабеля, А', ''],
+      ['ik3', 'Наиб. ток КЗ, кА', ''],
+      ['from', 'Откуда питание', 'ввод', 1],
+    ],
+    PLS = 'autocraft.panel';
+  const pDef = () => ({
+    ...Object.fromEntries(PTOP.map((f) => [f[0], f[2]])),
+    loads: [
+      { name: 'Освещение', type: 'свет', p: 0.6, len: 25, ph: 1 },
+      { name: 'Розетки', type: 'розетки', p: 2.2, len: 20, ph: 1 },
+      { name: 'Электроплита', type: 'нагрев', p: 7, len: 12, ph: 3 },
+    ],
+  });
+  let pn = null,
+    pR = null;
+  const pInput = () => {
+    const o = {},
+      num = (v) => (v === '' || v === undefined || v === null ? undefined : String(v).replace(',', '.'));
+    for (const [k, , , str] of PTOP) o[k] = str ? pn[k] : num(pn[k]);
+    o.loads = pn.loads.map((l, i) => ({ ...l, name: l.name || 'Линия ' + (i + 1), p: num(l.p), len: num(l.len), ph: num(l.ph) }));
+    return o;
+  };
+  function pCalc() {
+    try {
+      localStorage.setItem(PLS, JSON.stringify(pn));
+    } catch {}
+    const S = $('pSum'),
+      rows = [...$('pRows').children],
+      n = (x, k = 1) => (Math.round(x * 10 ** k) / 10 ** k).toFixed(k).replace('.', ',');
+    S.textContent = '';
+    rows.forEach((r) => {
+      r.classList.remove('bad');
+      r.querySelector('output').textContent = '';
+    });
+    pR = null;
+    try {
+      pR = AC.elec.calc(pInput());
+    } catch (e) {
+      S.append(el('div', { className: 'no', textContent: e.message }));
+      pn.loads.forEach((l, i) => rows[i] && e.message.startsWith(`«${l.name || 'Линия ' + (i + 1)}»`) && rows[i].classList.add('bad'));
+    }
+    for (const b of ['pDraw', 'pSpec', 'pCsv']) $(b).disabled = !pR;
+    if (!pR) return;
+    pR.loads.forEach((x, i) =>
+      rows[i].querySelector('output').append(
+        el('b', { textContent: `${x.rcd ? 'АВДТ ' : ''}${x.curve}${x.in}, кабель ${x.ph === 3 ? 5 : 3}×${String(x.s).replace('.', ',')}` }),
+        el('br'),
+        `${n(x.i)} А, ΔU ${n(x.duS, 2)} %, Iк1 ${Math.round(x.ik)} А`,
+      ),
+    );
+    const M = pR.main;
+    S.append(
+      el('b', { textContent: `Ввод ${M.curve}${M.in}, кабель ${M.cable}, корпус на ${M.box} модулей` }),
+      el('div', { textContent: `Pу ${n(M.pu, 2)} кВт, Pр ${n(M.pr, 2)} кВт, ток ${n(M.i)} А${pR.ph === 3 ? `, перекос фаз ${Math.round(M.skew)} %` : ''}` }),
+    );
+    if (pR.warn.length) S.append(el('ul', {}, ...pR.warn.map((w) => el('li', { textContent: w }))));
+  }
+  const pField = (cls, label, val, set, opts, dec) => {
+    const i = opts ? el('select') : el('input', { value: val ?? '', ...(dec ? { inputMode: 'decimal' } : {}) });
+    if (opts) for (const [v, t] of opts) i.append(el('option', { value: v, textContent: t, selected: String(v) === String(val) }));
+    i.addEventListener(opts ? 'change' : 'input', () => {
+      set(i.value);
+      pCalc();
+    });
+    return el('label', { className: 'pf ' + cls }, label, i);
+  };
+  function pRows() {
+    const R = $('pRows');
+    R.textContent = '';
+    pn.loads.forEach((l, i) => {
+      const f = (cls, t, k, o, d) => pField(cls, t, l[k], (v) => (l[k] = v), o, d);
+      R.append(
+        el(
+          'div',
+          { className: 'pl' },
+          f('pn', 'Название', 'name'),
+          f('pt', 'Что это', 'type', PTYPES),
+          f('', 'кВт', 'p', null, 1),
+          f('', 'Длина, м', 'len', null, 1),
+          f('ph', 'Фаз', 'ph', [[1, '1'], [3, '3']]),
+          el('output'),
+          el('button', {
+            type: 'button',
+            className: 'del',
+            textContent: '×',
+            ariaLabel: 'Убрать линию ' + (l.name || i + 1),
+            onclick: () => {
+              pn.loads.splice(i, 1);
+              pRows();
+              pCalc();
+            },
+          }),
+        ),
+      );
+    });
+  }
+  function panelDlg() {
+    const s = doc.s.panel;
+    if (s && s.loads.length) {
+      pn = { ...Object.fromEntries(PTOP.map((f) => [f[0], ''])), name: 'ЩР', ph: 3, lay: 'air', from: 'ввод', ...s, loads: s.loads.map((l) => ({ ph: 1, ...l })) };
+      pn.lay = /earth|земля/i.test(pn.lay) ? 'earth' : 'air';
+      for (const l of pn.loads) l.type = PTYPES[Object.keys(AC.elec.TYPES).findIndex((k) => AC.elec.TYPES[k].w.split(' ').includes(String(l.type || 'other').toLowerCase()))]?.[0] || 'прочее';
+    } else if (!pn) {
+      try {
+        pn = JSON.parse(localStorage.getItem(PLS));
+      } catch {}
+      if (!pn || !Array.isArray(pn.loads)) pn = pDef();
+    }
+    const T = $('pTop');
+    T.textContent = '';
+    for (const [k, t, , str, opts] of PTOP) T.append(pField('', t, pn[k], (v) => (pn[k] = v), opts, !str));
+    pRows();
+    pCalc();
+    if (!$('dPanel').open) $('dPanel').showModal();
+  }
+  const pScript = (what) => {
+    const kv = (o, ks) => ks.filter((k) => o[k] !== undefined && o[k] !== '' && o[k] !== null).map((k) => `${k}=${typeof o[k] === 'string' && isNaN(+o[k]) ? Q(o[k]) : o[k]}`).join(' '),
+      o = pInput();
+    return [
+      'NEW',
+      `PANEL ${Q(o.name || 'ЩР')} ${kv(o, ['ph', 'len', 'ks', 'ik1', 'ik3', 'lim', 'lay', 'from', 'u', 'kg', 'mark', 'fmark'].filter((k) => k in o))}`,
+      ...o.loads.map((l) => `LOAD ${Q(l.name)} ${kv(l, ['type', 'p', 'len', 'ph', 'cos', 'eta', 'kp', 'rcd', 'phase', 's'])}`),
+      `PANELDRAW what=${what}`,
+    ].join('\n');
+  };
+  const pGo = (what) => {
+    const c = pScript(what),
+      r = exec(c, { quiet: 1 });
+    if (!r.ok) return toast(r.error, 5000);
+    $('code').value = c.replace(/^NEW\n/, '');
+    title = `Щит ${pn.name || 'ЩР'}${what === 'spec' ? ' спецификация' : ' схема'}`;
+    cloudId = null;
+    $('dPanel').close();
+    fit();
+    toast(what === 'spec' ? 'Спецификация готова. Прежний чертёж вернёт отмена' : 'Схема готова. Прежний чертёж вернёт отмена', 4000);
+  };
+  $('pAdd').onclick = () => {
+    pn.loads.push({ name: '', type: 'розетки', p: 1, len: 15, ph: 1 });
+    pRows();
+    pCalc();
+    $('pRows').lastChild.querySelector('input').focus();
+  };
+  $('pDraw').onclick = () => pGo('scheme');
+  $('pSpec').onclick = () => pGo('spec');
+  $('pCsv').onclick = () => {
+    const n = `Щит ${pn.name || 'ЩР'} спецификация`.replace(/[^\p{L}\p{N} ._-]/gu, '');
+    const c = new TextEncoder().encode(AC.elec.csv(pR));
+    give(n + '.csv', c);
+  };
+  $('pClose').onclick = () => $('dPanel').close();
+  {
+    const b = el('button', { type: 'button', onclick: panelDlg, innerHTML: '<svg class="i"><path d="M4 3h16v18H4zM8 7v4M12 7v4M16 7v4M8 15h8"/></svg>' }, el('span', { textContent: 'Щит' })),
+      after = $('tools').querySelector('[data-t="sel"]');
+    if (after) after.after(b);
+    else $('tools').prepend(b);
+  }
+
   /* ───────── Штамп ───────── */
   function sheet() {
     const s = doc.s.sheet,
@@ -2210,6 +2383,7 @@
       cloudId = null;
       sheet();
     });
+    b('Расчёт щита', 'Автоматы, кабели, схема и спецификация', panelDlg);
     b('Открыть файл', 'DXF из AutoCAD, проект JSON или скрипт', () => $('fOpen').click());
     m.append(el('hr'));
     b('Сохранить для AutoCAD', self.claude ? 'DXF внутри архива ZIP' : 'DXF', saveAs.dxf);

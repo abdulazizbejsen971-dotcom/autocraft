@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* AutoCraft: консоль и MCP сервер. Нужен только Node 18+.
    node autocraft.js run чертёж.acs -o чертёж.dxf,чертёж.pdf,чертёж.png
+   node autocraft.js panel щит.acs -o папка/щит   схема, спецификация и CSV сразу
    node autocraft.js help [команда|блоки|штамп]
    node autocraft.js mcp [--root папка] */
 'use strict';
@@ -87,7 +88,26 @@ else
       console.log(d.summary());
       if (!(d.log || []).some((l) => /Проверка чистая|^(ОШИБКА|ВНИМАНИЕ)/.test(l))) console.log(issues(d));
       if (out) for (const o of out.split(',')) console.log('Сохранено:', save(d, o, { color }));
-    } else throw new AC.Err(`Нет команды «${cmd}». Есть: run, check, convert, help, mcp`);
+    } else if (cmd === 'panel') {
+      const out = opt('-o') || 'щит',
+        f = rest[0];
+      if (!f) throw new AC.Err('Какой файл? node autocraft.js panel щит.acs -o щит');
+      const ls = fs.readFileSync(f, 'utf8').split(/\r?\n/),
+        dr = ls.find((l) => /^\s*(PANELDRAW|ЩИТСХЕМА)(\s|$)/iu.test(l)) || 'PANELDRAW',
+        src = ls.filter((l) => !/^\s*(PANELDRAW|ЩИТСХЕМА|CHECK)(\s|$)/iu.test(l)).join('\n');
+      for (const [what, nm] of [['scheme', 'схема'], ['spec', 'спецификация']]) {
+        const d = new AC.Doc(),
+          r = d.run(`${src}\n${dr.replace(/\s+what=\S+/i, '')} what=${what}`);
+        if (!r.ok) throw new AC.Err(`строка ${r.line}: ${r.error}`);
+        if (what === 'scheme') console.log(r.log.join('\n'));
+        console.log(issues(d));
+        for (const x of ['dxf', 'pdf']) console.log('Сохранено:', save(d, `${out}-${nm}.${x}`));
+        if (what === 'spec') {
+          fs.writeFileSync(`${out}-спецификация.csv`, AC.elec.csv(AC.elec.calc(d.s.panel)));
+          console.log('Сохранено:', `${out}-спецификация.csv`);
+        }
+      }
+    } else throw new AC.Err(`Нет команды «${cmd}». Есть: run, panel, check, convert, help, mcp`);
   } catch (e) {
     console.error('ОШИБКА:', e instanceof AC.Err ? e.message : e.code === 'ENOENT' ? `нет файла ${e.path}` : e.stack);
     process.exit(3);

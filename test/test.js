@@ -684,6 +684,47 @@ T('3000 случайных команд', () => {
   if (good < 1500) throw Error('слишком мало удачных: ' + good);
   AC.fromDXF(AC.toDXF(d));
 });
+T('щит: автомат, кабель, потери и ток КЗ', () => {
+  const E = AC.elec,
+    R = E.calc({ name: 'Щ', ph: 1, len: 10, ks: 1, ik1: 1000, ik3: 3, loads: [{ name: 'Плита', type: 'плита', p: 7, len: 12 }] }),
+    x = R.loads[0];
+  eq(Math.round(x.i * 100) / 100, 31.82); // 7000 / 220
+  eq([x.in, x.s, x.rcd], [40, 6, 1]); // 31,82 · 1,1 = 35 А, 6 мм² держит 42 А
+  // ΔU линии = 2 · 31,82 · 12 · 0,0225 / 6 / 220 = 1,30 %
+  if (Math.abs(x.duL - 1.3017) > 0.001) throw Error('ΔU ' + x.duL);
+  eq(R.main.poles, 2);
+});
+T('щит: невыполнимое даёт понятную ошибку', () => {
+  const E = AC.elec,
+    c = (l, o = {}) => {
+      try {
+        E.calc({ name: 'Щ', len: 10, ks: 1, ik1: 1000, ik3: 3, ...o, loads: l });
+      } catch (e) {
+        return e.message;
+      }
+      return 'нет ошибки';
+    },
+    has = (m, s) => {
+      if (!m.includes(s)) throw Error(m);
+    };
+  has(c([{ name: 'Р', type: 'розетки', p: 6, len: 10 }]), 'Раздели её');
+  has(c([{ name: 'Р', type: 'розетки', p: 2.9, len: 1000 }]), 'потери напряжения');
+  has(c([{ name: 'Р', type: 'розетки', p: -2, len: 9 }]), 'мощность');
+  has(c([{ name: 'Р', type: 'фонтан', p: 2, len: 9 }]), 'не знаю тип');
+  has(c([{ name: 'Р', type: 'нагрев', p: 2, len: 9, ph: 3 }], { ph: 1 }), 'однофазный');
+  has(c([]), 'нет ни одной');
+  has(c([{ name: 'Р', p: 2, len: 9 }], { ik3: 15 }), 'больше 10 кА');
+});
+T('щит: схема и спецификация чистые, откат полный', () => {
+  const src = 'PANEL "Щ" len=10 ks=1 ik1=1000 ik3=3\nLOAD "Свет {{x} \'а\'" type=свет p=0.4 len=20\nLOAD "Насос" type=насос p=1.5 len=20 ph=3\n';
+  for (const w of ['scheme', 'spec']) eq(D(src + 'PANELDRAW what=' + w).check().length, 0);
+  const d = new AC.Doc();
+  d.run('PANEL "Щ" len=10');
+  for (let i = 0; i < 3; i++) d.preview('LOAD "а" p=1 len=5');
+  eq(d.s.panel.loads.length, 0);
+  eq(d.run('LINE 0,0 9,9\nLOAD "а" p=1 len=5\nPANELDRAW').ok, false);
+  eq(d.s.panel.loads.length, 0);
+});
 T('большой чертёж быстро', () => {
   const t = Date.now(),
     d = D('FOR i = 0 TO 99\nFOR j = 0 TO 99\nLINE i*5,j*5 i*5+3,j*5+2\nEND\nEND');

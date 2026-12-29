@@ -4,7 +4,7 @@
   else root.AutoCraft = factory(root.ACFont);
 })(typeof self !== 'undefined' ? self : this, function (FONT) {
   'use strict';
-  const AC = { version: '1.2.0' };
+  const AC = { version: '1.3.0' };
   const PI = Math.PI,
     TAU = 2 * PI,
     D2R = PI / 180,
@@ -1758,6 +1758,18 @@
     if (bind) sc.set(bind, { sel: ids });
     return ids;
   }
+  /* выполнить готовый кусок языка изнутри команды */
+  AC.sub = (ctx, src) => {
+    const n = ctx.n;
+    try {
+      return execBlock(ctx, parseBlock(logical(src)), new Scope(ctx.doc.scope));
+    } catch (x) {
+      if (x instanceof Err) x.line = n;
+      throw x;
+    } finally {
+      ctx.n = n;
+    }
+  };
   function guess(w) {
     const W = w.toUpperCase();
     let b = null,
