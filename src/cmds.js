@@ -2333,6 +2333,25 @@
         }
       }
     }
+    /* текст поверх штриховки: число в стене или на заливке не прочитать */
+    for (const e of E) {
+      if (e.t !== 'hatch' || !e.loops) continue;
+      const hb = this.bbox(e),
+        near = T.filter((t) => !t.e.sys && boxHit(hb, t.b));
+      if (!near.length) continue;
+      const pts = e.loops.map((l) => AC.loopPts(l)),
+        ang = e.pat === 'SOLID' ? [0] : AC.patAng(e),
+        ln = ang.flatMap((g) => AC.hatchLines(pts, g, e.pat === 'SOLID' ? 0.8 : e.sp || 3));
+      for (const t of near)
+        if (ln.some((l) => boxHit(boxOf(l), t.b) && sat(t.q, l)))
+          P(
+            'warn',
+            'texthatch',
+            `Текст «${cut(t.t.s)}» (${nm(t.e)}) лежит на штриховке ${nm(e)}`,
+            [...new Set([t.e.id, e.id])],
+            t.t.p,
+          );
+    }
     const bad = {};
     for (const e of E)
       if (e.t === 'text' && !GH.some((h) => Math.abs(h - e.h) < 0.01))

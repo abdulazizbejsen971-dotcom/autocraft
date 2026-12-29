@@ -352,6 +352,12 @@ T('ищет щель в проводе', () => {
   if (!c.some((x) => x.code === 'gap' && /0,5/.test(x.msg))) throw Error(JSON.stringify(c));
 });
 T('ищет наложение текста', () => eq(codes('TEXT 0,0 "Первый"\nTEXT 5,1 "Второй"'), ['text2']));
+T('ищет текст на штриховке', () => {
+  const w = 'a = RECT 0,0 60,40\nHATCH a pat=ANSI31 sp=3\n';
+  eq(codes(w + 'TEXT 20,20 "300"'), ['texthatch']);
+  eq(codes(w + 'TEXT 70,20 "300"'), []);
+  eq(codes('a = RECT 0,0 60,40\nHATCH a pat=SOLID\nTEXT 20,20 "300"'), ['texthatch']);
+});
 T('ищет линию через текст', () => eq(codes('TEXT 0,0 "Первый"\nLINE -5,2 50,2'), ['textline']));
 T('ищет выход за рамку и штамп', () => {
   eq(codes('SHEET A3\nLINE 0,100 100,100'), ['frame']);

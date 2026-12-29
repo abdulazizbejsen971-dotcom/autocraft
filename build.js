@@ -42,6 +42,11 @@ function skill() {
   files['scripts/autocraft.js'] = read('autocraft.js');
   for (const f of ENGINE) files[`scripts/src/${f}`] = read('src', f);
   for (const [, file] of Object.values(EXAMPLES)) files[`examples/${file}`] = read('examples', file);
+  files['reference/albom.md'] = read('skill', 'albom.md');
+  files['scripts/album.py'] = read('skill', 'album.py');
+  for (const dir of ['dom', 'ceh'])
+    for (const f of fs.readdirSync(path.join(ROOT, 'examples', dir)).filter((f) => f.endsWith('.js')).sort())
+      files[`examples/${dir}/${f}`] = read('examples', dir, f);
   return files;
 }
 
