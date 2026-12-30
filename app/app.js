@@ -34,12 +34,43 @@
     sample = null,
     db = null,
     uid = null;
-  const opt = { grid: true, snap: true, ortho: false, lw: true, step: 1 },
-    mem = { r: 5, off: 5, h: 3.5, n: 6, ch: 2, sp: 3, pat: 'ANSI31', ang: 90, k: 2 };
+  const opt = {
+      grid: true,
+      snap: true,
+      ortho: false,
+      lw: true,
+      step: 'auto',
+      polar: true,
+      inc: 15,
+      dyn: true,
+      light: false,
+      wf: true,
+      on: { end: 1, mid: 1, int: 1, cen: 1, perp: 1, quad: 1, pin: 1, near: 0 },
+    },
+    OS = 'autocraft.opt',
+    mem = { h: 3.5, n: 6, sp: 3, pat: 'ANSI31', k: 2 };
+  try {
+    const o = JSON.parse(localStorage.getItem(OS)) || {};
+    for (const k in o)
+      if (k in opt && typeof o[k] === typeof opt[k]) opt[k] = k === 'on' ? { ...opt.on, ...o.on } : o[k];
+  } catch {}
+  const keepOpt = () => {
+    try {
+      localStorage.setItem(OS, JSON.stringify(opt));
+    } catch {}
+  };
+  /* Человек видит и вводит настоящие мм. Внутри чертёж хранится в мм листа, M это масштаб 1:M */
+  const M = () => AC.mOf(doc),
+    lk = (s) => (s.len ? s.m + '@' + M() : s.m);
+  let dynL = null, // длина, набранная руками
+    dynA = null, // угол, набранный руками
+    trk = [], // точки, от которых тянутся направляющие
+    guide = null,
+    made = false; // стена или полилиния уже на чертеже и растёт с каждой точкой
   const F = (p) =>
       p
         .slice(0, 2)
-        .map((v) => +v.toFixed(4))
+        .map((v) => +(v * M()).toFixed(4))
         .join(','),
     N = (v) => +(+v).toFixed(4),
     ids = (a) => a.map((i) => '#' + i).join(' '),
@@ -105,6 +136,13 @@
     wnd: 'M4 4h16v16H4zM12 4v16M4 12h16',
     gate: 'M3 20V6l9-3 9 3v14M6 20v-9h12v9M6 14h12M6 17h12',
     uni: 'M4 4h10v6h6v10H10v-6H4z',
+    wire: 'M3 17h6V7h6v10h6',
+    axis: 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 11v10',
+    sheet: 'M3 4h18v16H3zM12 15h9M12 15v5',
+    save: 'M12 3v12M7 10l5 5 5-5M4 20h16',
+    chk: 'M4 12l5 5L20 6',
+    pnl: 'M4 3h16v18H4zM8 7v4M12 7v4M16 7v4M8 15h8',
+    all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   };
   const T = {
     sel: { n: 'Выбор', i: 'ptr' },
@@ -138,14 +176,15 @@
       i: 'pl',
       a: 'PL PLINE ПЛ ПЛИНИЯ ПОЛИЛИНИЯ',
       s: (a) => p(a.length ? 'Следующая вершина' : 'Первая точка', { fin: a.length > 1, close: a.length > 2 }),
+      live: 1,
       many: (a) => a.length > 1 && 'PLINE ' + a.map(F).join(' '),
       close: (a) => 'PLINE ' + a.map(F).join(' ') + ' C',
     },
     rect: {
-      n: 'Прямоугольник',
+      n: 'Прямоуг.',
       i: 'rect',
       a: 'REC RECT RECTANGLE ПР ПРЯМОУГ ПРЯМОУГОЛЬНИК',
-      s: seq(p('Первый угол'), p('Второй угол, можно @100,50')),
+      s: seq(p('Первый угол'), p('Второй угол, можно набрать 4000,3000')),
       cmd: (a) => `RECT ${F(a[0])} ${F(a[1])}`,
     },
     circle: {
@@ -167,7 +206,7 @@
       i: 'el',
       a: 'EL ELLIPSE ЭЛЛИПС',
       s: seq(p('Центр'), p('Угол габарита')),
-      cmd: (a) => `ELLIPSE ${F(a[0])} ${N(Math.abs(a[1][0] - a[0][0]))} ${N(Math.abs(a[1][1] - a[0][1]))}`,
+      cmd: (a) => `ELLIPSE ${F(a[0])} ${N(Math.abs(a[1][0] - a[0][0]) * M())} ${N(Math.abs(a[1][1] - a[0][1]) * M())}`,
     },
     polygon: {
       n: 'Многоугольник',
@@ -180,7 +219,7 @@
       n: 'Текст',
       i: 'text',
       a: 'T DT TEXT ТЕКСТ ТЕ',
-      s: seq(num('Высота букв', 'h'), p('Где поставить'), { k: 't', t: 'Набери текст' }),
+      s: seq(num('Высота букв на бумаге, мм', 'h'), p('Где поставить'), { k: 't', t: 'Набери текст' }),
       cmd: (a) => (a[2] ? `TEXT ${F(a[1])} ${Q(a[2])} h=${a[0]}` : null),
     },
     hatch: {
@@ -243,73 +282,72 @@
       n: 'Стена',
       i: 'wall',
       a: 'WALL СТЕНА',
-      s: (a) =>
-        a.length
-          ? p(a.length > 1 ? 'Следующая точка' : 'Первая точка по оси стены', {
-              fin: a.length > 2,
-              close: a.length > 3,
-            })
-          : num('Толщина на листе (1:100: 200 мм это 2)', 'wt', { d: 2 }),
-      many: (a) => a.length > 2 && `WALL ${a.slice(1).map(F).join(' ')} t=${a[0]}`,
-      close: (a) => `WALL ${a.slice(1).map(F).join(' ')} C t=${a[0]}`,
+      live: 1,
+      s: (a) => p(a.length ? 'Следующая точка' : 'Первая точка стены', { fin: a.length > 1, close: a.length > 2 }),
+      many: (a) => a.length > 1 && `WALL ${a.map(F).join(' ')} t=${get('wt', 2)}${fillW()}`,
+      close: (a) => `WALL ${a.map(F).join(' ')} C t=${get('wt', 2)}${fillW()}`,
+      opts: () => [
+        field('Толщина, мм', 'wt', 2),
+        flag(
+          'Заливка',
+          () => opt.wf,
+          () => ((opt.wf = !opt.wf), keepOpt()),
+        ),
+      ],
     },
     door: {
       n: 'Дверь',
       i: 'door',
       a: 'DOOR ДВЕРЬ',
-      s: seq(num('Ширина на листе (1:100: 900 мм это 9)', 'dw', { d: 9 }), p('Ткни в стену, где будет середина двери')),
-      rep: 1,
+      s: seq(p('Наведи на стену, где будет середина двери')),
       cmd: (a) =>
-        a[1] &&
-        `DOOR ${F(a[1])} w=${a[0]}${mem.dt ? ' two=1' : ''}${mem.dm ? ' mirror=1' : ''}${mem.df ? ' flip=1' : ''}`,
-      opts: () =>
-        [
+        a[0] &&
+        `DOOR ${F(a[0])} w=${get('dw', 9)}${mem.dt ? ' two=1' : ''}${mem.dm ? ' mirror=1' : ''}${mem.df ? ' flip=1' : ''}`,
+      opts: () => [
+        field('Ширина, мм', 'dw', 9),
+        ...[
           ['dt', 'Двойная'],
-          ['dm', 'Петли'],
-          ['df', 'Сторона'],
-        ].map(([k, t]) => {
-          const b = mini(t, () => {
-            mem[k] = !mem[k];
-            b.setAttribute('aria-pressed', String(!!mem[k]));
-            b.classList.toggle('go', !!mem[k]);
-            pv();
-            paint();
-          });
-          b.classList.toggle('go', !!mem[k]);
-          return b;
-        }),
+          ['dm', 'Петли с другой стороны'],
+          ['df', 'В другую сторону'],
+        ].map(([k, t]) =>
+          flag(
+            t,
+            () => mem[k],
+            () => (mem[k] = !mem[k]),
+          ),
+        ),
+      ],
     },
     window: {
       n: 'Окно',
       i: 'wnd',
       a: 'WINDOW ОКНО',
-      s: seq(
-        num('Ширина на листе (1:100: 1500 мм это 15)', 'ww', { d: 15 }),
-        p('Ткни в стену, где будет середина окна'),
-      ),
-      rep: 1,
-      cmd: (a) => a[1] && `WINDOW ${F(a[1])} w=${a[0]}`,
+      s: seq(p('Наведи на стену, где будет середина окна')),
+      cmd: (a) => a[0] && `WINDOW ${F(a[0])} w=${get('ww', 15)}`,
+      opts: () => [field('Ширина, мм', 'ww', 15)],
     },
     gate: {
       n: 'Ворота',
       i: 'gate',
       a: 'GATE ВОРОТА',
-      s: seq(
-        num('Ширина на листе (1:100: 4000 мм это 40)', 'gw', { d: 40 }),
-        p('Ткни в стену, где будет середина ворот'),
-      ),
-      rep: 1,
-      cmd: (a) => a[1] && `GATE ${F(a[1])} w=${a[0]}${mem.df ? ' flip=1' : ''}`,
-      opts: () => {
-        const b = mini('Сторона', () => {
-          mem.df = !mem.df;
-          b.classList.toggle('go', !!mem.df);
-          pv();
-          paint();
-        });
-        b.classList.toggle('go', !!mem.df);
-        return [b];
-      },
+      s: seq(p('Наведи на стену, где будет середина ворот')),
+      cmd: (a) => a[0] && `GATE ${F(a[0])} w=${get('gw', 30)}${mem.df ? ' flip=1' : ''}`,
+      opts: () => [
+        field('Ширина, мм', 'gw', 30),
+        flag(
+          'В другую сторону',
+          () => mem.df,
+          () => (mem.df = !mem.df),
+        ),
+      ],
+    },
+    wire: {
+      n: 'Провод',
+      i: 'wire',
+      a: 'WIRE ПРОВОД',
+      live: 1,
+      s: (a) => p(a.length ? 'Следующая точка' : 'Откуда идёт провод', { fin: a.length > 1 }),
+      many: (a) => a.length > 1 && 'PLINE ' + a.map(F).join(' ') + ' layer=Провода',
     },
     g3: 'Правка',
     move: {
@@ -332,7 +370,7 @@
       n: 'Повернуть',
       i: 'rot',
       a: 'RO ROTATE ПОВ ПОВЕРНУТЬ',
-      s: seq(S, p('Центр поворота'), p('Угол числом или точкой', { num: 1 })),
+      s: seq(S, p('Центр поворота'), p('Угол: набери число или покажи мышью', { num: 1, rot: 1 })),
       cmd: (a) => a[2] !== undefined && `ROTATE ${ids(a[0])} ${F(a[1])} ${a[2].length ? F(a[2]) : N(a[2])}`,
       one: 1,
     },
@@ -356,7 +394,7 @@
       n: 'Подобие',
       i: 'off',
       a: 'OF OFFSET ПОД ПОДОБИЕ',
-      s: seq(num('Расстояние', 'off'), E('Что сместить'), p('В какую сторону', { nosnap: 1 })),
+      s: seq(num('Расстояние, мм', 'off', { d: 10, len: 1 }), E('Что сместить'), p('В какую сторону', { nosnap: 1 })),
       rep: 1,
       cmd: (a) => a[2] && `OFFSET ${a[0]} #${a[1].id} ${F(a[2])}`,
     },
@@ -386,7 +424,11 @@
       n: 'Скруглить',
       i: 'fil',
       a: 'F FILLET СК СКРУГЛИТЬ СКРУГЛЕНИЕ',
-      s: seq(num('Радиус', 'r'), p('Первая сторона угла', { nosnap: 1 }), p('Вторая сторона угла', { nosnap: 1 })),
+      s: seq(
+        num('Радиус, мм', 'r', { d: 5, len: 1 }),
+        p('Первая сторона угла', { nosnap: 1 }),
+        p('Вторая сторона угла', { nosnap: 1 }),
+      ),
       rep: 1,
       cmd: (a) => a[2] && `FILLET ${a[0]} AT ${F(a[1])} ${F(a[2])}`,
     },
@@ -394,7 +436,11 @@
       n: 'Фаска',
       i: 'cha',
       a: 'CHA CHAMFER ФА ФАСКА',
-      s: seq(num('Катет', 'ch'), p('Первая сторона угла', { nosnap: 1 }), p('Вторая сторона угла', { nosnap: 1 })),
+      s: seq(
+        num('Катет, мм', 'ch', { d: 2, len: 1 }),
+        p('Первая сторона угла', { nosnap: 1 }),
+        p('Вторая сторона угла', { nosnap: 1 }),
+      ),
       rep: 1,
       cmd: (a) => a[2] && `CHAMFER ${a[0]} AT ${F(a[1])} ${F(a[2])}`,
     },
@@ -406,8 +452,8 @@
         S,
         num('Сколько в ряд', 'an', { d: 3 }),
         num('Сколько рядов', 'am', { d: 1 }),
-        num('Шаг по горизонтали', 'adx', { d: 20 }),
-        num('Шаг по вертикали', 'ady', { d: 20 }),
+        num('Шаг по горизонтали, мм', 'adx', { d: 20, len: 1 }),
+        num('Шаг по вертикали, мм', 'ady', { d: 20, len: 1 }),
       ),
       cmd: (a) => a.length > 4 && `ARRAY ${ids(a[0])} ${a.slice(1).join(' ')}`,
       one: 1,
@@ -476,14 +522,16 @@
     hide: 1,
     s: seq(p('Куда поставить блок')),
     cmd: (a) =>
-      `INSERT ${T.insert.b} ${F(a[0])}${T.insert.r ? ` rot=${T.insert.r}` : ''}${T.insert.m ? ' mirror=1' : ''}${autoNo(T.insert.b)}`,
+      `INSERT ${T.insert.b} ${F(a[0])}${T.insert.r || T.insert.w ? ` rot=${N(((T.insert.r || 0) + (T.insert.w || 0)) % 360)}` : ''}${T.insert.m ? ' mirror=1' : ''}${autoNo(T.insert.b)}`,
     opts: () => [
-      mini('Повернуть', () => {
+      mini('Повернуть на 90°', () => {
         T.insert.r = ((T.insert.r || 0) + 90) % 360;
+        pv();
         paint();
       }),
       mini('Отразить', () => {
         T.insert.m = !T.insert.m;
+        pv();
         paint();
       }),
     ],
@@ -511,24 +559,36 @@
       s.setAttribute('aria-label', k === 'pat' ? 'Узор' : 'Шаг');
       return s;
     },
-    mini = (t, f) => el('button', { type: 'button', textContent: t, onclick: f });
+    mini = (t, f) => el('button', { type: 'button', textContent: t, onclick: f }),
+    get = (k, d) => mem[k + '@' + M()] ?? d * M(),
+    fillW = () => (opt.wf && !doc.ents.some((e) => e.wf_) ? '\nHATCH LAYER:Стены pat=SOLID color=8' : ''),
+    /* поле в подсказке: толщина стены, ширина двери */
+    field = (t, k, d) => {
+      const i = el('input', { value: String(get(k, d)).replace('.', ','), inputMode: 'decimal' });
+      i.oninput = () => {
+        const v = +i.value.replace(',', '.').replace(/\s/g, '');
+        if (v > 0) mem[k + '@' + M()] = v;
+        pv();
+        paint();
+      };
+      i.onkeydown = (e) => e.key === 'Enter' && (e.preventDefault(), i.blur());
+      return el('label', {}, t, i);
+    },
+    flag = (t, on, f) => {
+      const b = mini(t, () => {
+        f();
+        b.setAttribute('aria-pressed', String(!!on()));
+        pv();
+        paint();
+      });
+      b.setAttribute('aria-pressed', String(!!on()));
+      return b;
+    };
   const icon = (i) => `<svg class="i"><path d="${I[i]}"/></svg>`,
     ALI = {};
   for (const [k, t] of Object.entries(T)) {
-    if (typeof t === 'string') {
-      $('tools').append(el('h2', { textContent: t }));
-      continue;
-    }
+    if (typeof t === 'string') continue;
     (t.a || '').split(' ').forEach((a) => a && (ALI[a] = k));
-    if (t.hide) continue;
-    const b = el('button', {
-      type: 'button',
-      onclick: () => (k === 'sel' ? setTool(null) : setTool(k)),
-      innerHTML: icon(t.i),
-    });
-    b.append(el('span', { textContent: t.n }));
-    b.dataset.t = k;
-    $('tools').append(b);
   }
   for (const c of AC.LIST)
     $('cmds').append(el('option', { value: c.names.find((n) => /[А-Я]/.test(n) && n.length > 2) || c.names[0] }));
@@ -550,6 +610,7 @@
   function exec(c, o = {}) {
     const r = doc.run(c);
     if (r.ok) {
+      adopt(doc);
       hist.push(c);
       if (!o.quiet) log(c.length > 160 ? c.slice(0, 160) + '…' : c);
       r.log.forEach((x) => log(x));
@@ -582,13 +643,18 @@
   }
   function setTool(k, keep) {
     if (k) lastTool = k;
+    $('hello').hidden = true;
+    made = false;
+    trk = [];
+    dynOff();
+    T.insert.w = 0;
     tool = k ? T[k] : null;
     args = [];
     last = null;
     prev = null;
     if (tool) tool.key = k;
     document
-      .querySelectorAll('#tools button')
+      .querySelectorAll('#rib [data-t]')
       .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.t === (k || 'sel'))));
     if (!k && !keep && !box) {
       sel.clear();
@@ -611,23 +677,40 @@
     const P = $('pill');
     P.hidden = !tool;
     P.textContent = '';
+    $('prompt').textContent = tool ? `${tool.n}. ${s.t}:` : 'Команда:';
     if (!tool) {
-      $('cmd').placeholder = 'Команда: отрезок, круг, или LINE 0,0 100,0';
+      $('cmd').placeholder = 'стена, отрезок, круг или вставь команды от нейронки';
+      dynShow();
       if (sel.size) selPill();
       paint();
       return;
     }
-    P.append(
-      el('b', { textContent: tool.n }),
-      el('span', { textContent: s.t + (s.k === 'n' ? ` (сейчас ${String(def(s)).replace('.', ',')})` : '') }),
-    );
+    $('cmd').placeholder = '';
+    P.append(el('b', { textContent: tool.n }), el('span', { textContent: s.t }));
     if (tool.opts) P.append(...tool.opts());
-    if (s.k === 's' || s.k === 'n' || s.fin)
-      P.append(el('button', { className: 'go', textContent: 'Готово', onclick: () => enter() }));
+    if (s.k === 'n' || s.k === 't') {
+      const i = el('input', {
+        className: s.k === 't' ? 'w' : '',
+        value: s.k === 'n' ? String(def(s)).replace('.', ',') : '',
+        inputMode: s.k === 'n' ? 'decimal' : 'text',
+      });
+      i.setAttribute('aria-label', s.t);
+      const go = () => {
+        if (s.k === 't') return i.value.trim() ? push(i.value.replace(/\\n/g, '\n')) : toast('Набери текст');
+        const v = +i.value.replace(',', '.').replace(/\s/g, '');
+        isFinite(v) && i.value.trim() ? push(v) : toast('Нужно число');
+      };
+      i.onkeydown = (e) => e.key === 'Enter' && (e.preventDefault(), e.stopPropagation(), go());
+      P.append(i, el('button', { type: 'button', className: 'go', textContent: 'Дальше', onclick: go }));
+      if (matchMedia('(pointer:fine)').matches || s.k === 't')
+        setTimeout(() => i.isConnected && (i.focus(), i.select()));
+    } else if (/INPUT/.test(document.activeElement.tagName) && document.activeElement !== $('cmd'))
+      document.activeElement.blur();
+    if (s.k === 's' || s.fin)
+      P.append(el('button', { type: 'button', className: 'go', textContent: 'Готово', onclick: () => enter() }));
     if (s.close) P.append(mini('Замкнуть', close));
     P.append(mini('Выйти', () => setTool(null)));
-    $('cmd').placeholder = s.t;
-    if (((s.k === 'n' || s.k === 't') && matchMedia('(pointer:fine)').matches) || s.k === 't') $('cmd').focus();
+    dynShow();
     paint();
   }
   function selPill() {
@@ -643,7 +726,7 @@
       }),
     );
   }
-  const def = (s) => mem[s.m] ?? s.d ?? 1;
+  const def = (s) => mem[lk(s)] ?? (s.d ?? 1) * (s.len ? M() : 1);
   function refreshSel() {
     $('pill').hidden = true;
     if (sel.size && !tool) selPill();
@@ -653,18 +736,50 @@
   function push(v) {
     const s = step();
     if (!s) return;
-    if (s.k === 'n') mem[s.m] = v;
+    if (s.k === 'n') mem[lk(s)] = v;
+    dynOff();
     args.push(v);
-    if (s.k === 'p' && v.length) last = v;
+    if (s.k === 'p' && v.length) ((last = v), acquire(v));
     if (s.k === 'e') last = null;
     if (tool.chain) {
       if (args.length > 1 && !exec(tool.cmd(args)).ok) args.pop();
       return next();
     }
-    if (tool.many) return next();
+    if (tool.live) {
+      if (args.length > 1 && !grow(() => tool.many(args))) {
+        args.pop();
+        last = args[args.length - 1];
+        if (args.length > 1) grow(() => tool.many(args));
+      }
+      return next();
+    }
     const n = tool.s(args);
     if (n && !(tool.rep === 2 && args.length === 3)) return next();
     run();
+  }
+  /* Стена и полилиния видны сразу: прежний кусок убираем и чертим всю линию заново, в отмене это один шаг */
+  function grow(f) {
+    const was = made && hist.pop();
+    if (made) doc.undo();
+    // команду собираем после отката: заливка стен зависит от того, есть ли она уже
+    const r = exec(f(), { quiet: 1 });
+    if (!r.ok) {
+      toast(r.error, 4200);
+      if (was) {
+        doc.redo();
+        hist.push(was);
+      }
+      return false;
+    }
+    return (made = true);
+  }
+  function finish() {
+    if (made && hist.length) log(hist[hist.length - 1].split('\n')[0].slice(0, 160));
+    made = false;
+    args = [];
+    last = null;
+    trk = [];
+    next();
   }
   function run() {
     const t = tool;
@@ -698,12 +813,7 @@
       return next();
     }
     if (s.k === 'n') return push(def(s));
-    if (tool.many && args.length > 1) {
-      exec(tool.many(args));
-      args = [];
-      last = null;
-      return next();
-    }
+    if (tool.live && args.length) return finish();
     if ((tool.chain && args.length) || (tool.rep === 2 && args.length > 1)) {
       args = [];
       last = null;
@@ -713,7 +823,11 @@
     setTool(null);
   }
   function close() {
-    if (!step().close) return;
+    if (!step() || !step().close) return;
+    if (tool.live) {
+      if (grow(() => tool.close(args))) finish();
+      return;
+    }
     exec(tool.close(args));
     args = [];
     last = null;
@@ -733,10 +847,10 @@
       if ((m = /^([^<,]+)<([^<,]+)$/.exec(b))) {
         const a = ev(m[2]) * AC.D2R,
           d = ev(m[1]);
-        return add(last || [0, 0], [d * Math.cos(a), d * Math.sin(a)]);
+        return add(last || [0, 0], [(d * Math.cos(a)) / M(), (d * Math.sin(a)) / M()]);
       }
       if ((m = /^([^,;]+)[,;]([^,;]+)$/.exec(b))) {
-        const q = [ev(m[1]), ev(m[2])];
+        const q = [ev(m[1]) / M(), ev(m[2]) / M()];
         return r ? add(last || [0, 0], q) : q;
       }
     } catch {}
@@ -760,13 +874,14 @@
         if (isFinite(nv)) {
           if (s.num) return push(nv);
           if (last) {
-            const u = G.unit(sub(cur, last));
-            return push(add(last, G.mul(u, nv)));
+            const u = dist(cur, last) > 1e-9 ? G.unit(sub(cur, last)) : [1, 0];
+            return push(add(last, G.mul(u, nv / M())));
           }
         }
       }
     }
     if (!v) return enter();
+    if (v.includes('\n')) return script(v);
     const w = v.split(/\s+/),
       k = ALI[w[0].toUpperCase()];
     if (w.length === 1 && k) return setTool(k);
@@ -779,6 +894,16 @@
     exec(v);
   }
   const undo = () => {
+      if (tool && args.length && (tool.live || tool.chain) && step().k === 'p') {
+        // во время черчения отменяем последнюю точку, а не всю линию
+        args.pop();
+        last = args[args.length - 1] || null;
+        if (tool.live) {
+          if (args.length > 1) grow(() => tool.many(args));
+          else if (made) (doc.undo(), hist.pop(), (made = false), changed());
+        } else if (args.length) (doc.undo(), changed());
+        return next();
+      }
       if (doc.undo()) {
         log('Отменено');
         changed();
@@ -805,10 +930,13 @@
     Y = (y) => H - (y - view.y) * view.s,
     U = (x, y) => [x / view.s + view.x, (H - y) / view.s + view.y];
   function theme() {
+    if (opt.light) document.documentElement.setAttribute('data-ui', 'light');
+    else document.documentElement.removeAttribute('data-ui');
+    $('tBg').textContent = opt.light ? 'Тёмный фон' : 'Светлый фон';
     const s = getComputedStyle(document.documentElement),
       pr = el('span');
     document.body.append(pr);
-    for (const k of ['desk', 'paper', 'ink', 'acc', 'grid', 'dim', 'bg', 'line', 'bar']) {
+    for (const k of ['desk', 'paper', 'ink', 'acc', 'grid', 'dim', 'bg', 'line', 'bar', 'snap', 'barink']) {
       pr.style.color = `var(--${k})`;
       col[k] = getComputedStyle(pr).color;
     }
@@ -820,13 +948,14 @@
   const DK = {
       1: '#ff7b72',
       2: '#e8d36a',
-      3: '#66d49a',
-      4: '#62d3dc',
+      3: '#8fd18a',
+      4: '#6fd6ea',
       5: '#8fb4ff',
       6: '#e79bf0',
-      7: '#e9f1ef',
-      8: '#92a3a0',
-      9: '#b9c6c4',
+      7: '#f2f4f7',
+      8: '#7d8694',
+      9: '#b4bcc8',
+      150: '#58b0ff',
     },
     ink = (c) =>
       dark
@@ -873,8 +1002,8 @@
     const w = b[2] - b[0] || 100,
       h = b[3] - b[1] || 100,
       m = W < 600 ? 10 : 22,
-      bt = 52;
-    view.s = Math.max(0.02, Math.min((W - 2 * m) / w, (H - m - bt) / h, 200));
+      bt = 16;
+    view.s = Math.max(0.0005, Math.min((W - 2 * m) / w, (H - m - bt) / h, 200));
     view.x = (b[0] + b[2]) / 2 - W / 2 / view.s;
     view.y = (b[1] + b[3]) / 2 - (bt + (H - m - bt) / 2) / view.s;
     draw();
@@ -892,7 +1021,8 @@
       q.pts.forEach((p, i) => (i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))));
       if (q.closed) c.closePath();
       c.lineWidth =
-        (opt.lw ? Math.max(0.9, st.lw * view.s) : q.lw && q.lw > 1 ? Math.max(2, q.lw * view.s) : 1) + (lwf || 0);
+        (opt.lw ? Math.max(0.9, Math.min(3.2, st.lw * view.s)) : q.lw && q.lw > 1 ? Math.max(2, q.lw * view.s) : 1) +
+        (lwf || 0);
       const lt = AC.LT[st.lt] || [];
       if (o.dash) c.setLineDash(o.dash);
       else c.setLineDash(lt.length ? lt.map((v) => Math.max(1, Math.abs(v) * view.s)) : []);
@@ -954,8 +1084,7 @@
       c.restore();
     }
     if (opt.grid) {
-      let g = 1;
-      while (g * view.s < 7) g *= g === 2 ? 2.5 : 2;
+      let g = nice(9) / M();
       const A = U(0, H),
         B = U(W, 0);
       c.save();
@@ -967,11 +1096,10 @@
       c.setLineDash([]);
       c.strokeStyle = col.grid;
       for (const [st, al, w] of [
-        [g, 0.3, 0.5],
-        [g * 5, 0.5, 0.7],
-        [g * 10, 0.8, 0.9],
+        [g, 0.16, 0.6],
+        [g * 10, 0.34, 0.9],
       ]) {
-        c.globalAlpha = al * (dark ? 0.8 : 0.62);
+        c.globalAlpha = al;
         c.lineWidth = w;
         c.beginPath();
         for (let x = Math.ceil(A[0] / st) * st; x < B[0]; x += st) {
@@ -1007,7 +1135,11 @@
           prim(c, q, cc(s.color));
           continue;
         }
-        const w = opt.lw ? Math.max(0.9, s.lw * view.s) : q.lw && q.lw > 1 ? Math.max(2, q.lw * view.s) : 1,
+        const w = opt.lw
+            ? Math.max(0.9, Math.min(3.2, s.lw * view.s))
+            : q.lw && q.lw > 1
+              ? Math.max(2, q.lw * view.s)
+              : 1,
           k = s.color + '|' + w;
         if (k !== key) {
           flush();
@@ -1023,7 +1155,24 @@
     }
     flush();
     c.setLineDash([]);
+    /* оси X и Y в углу */
+    c.strokeStyle = c.fillStyle = col.dim;
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(18, H - 52);
+    c.lineTo(18, H - 16);
+    c.lineTo(54, H - 16);
+    c.stroke();
+    c.font = '600 13px "Golos Text",sans-serif';
+    c.fillText('X', 58, H - 12);
+    c.fillText('Y', 14, H - 57);
   }
+  /* круглый шаг в настоящих мм, не мельче px точек экрана */
+  const nice = (px) => {
+    const v = (px * M()) / view.s,
+      e = 10 ** Math.floor(Math.log10(v) + 1e-9);
+    return [1, 2, 5, 10].find((k) => k * e >= v * 0.999) * e;
+  };
   function paintNow() {
     const c = ox,
       s = step();
@@ -1063,14 +1212,49 @@
       c.lineTo(X(cur[0]), Y(cur[1]));
       c.stroke();
       c.setLineDash([]);
-      const d = dist(last, cur);
-      if (d > 0)
-        tag(
-          c,
-          `${AC.fnum(+d.toFixed(2))}  ${AC.fnum(+(G.norm(G.ang(sub(cur, last))) / AC.D2R).toFixed(1))}°`,
-          X(cur[0]) + 16,
-          Y(cur[1]) + 26,
-        );
+      const d = dist(last, cur) * view.s;
+      if (d > 34 && !s.box && !(tool.key === 'rect')) {
+        // угол от горизонтали
+        const a = G.norm(G.ang(sub(cur, last))),
+          r = Math.min(46, d * 0.6),
+          x = X(last[0]),
+          y = Y(last[1]);
+        c.globalAlpha = 0.75;
+        c.setLineDash([3, 4]);
+        c.beginPath();
+        c.moveTo(x, y);
+        c.lineTo(x + r + 14, y);
+        c.stroke();
+        c.setLineDash([]);
+        if (a > 0.01 && a < 6.27) {
+          c.beginPath();
+          c.arc(x, y, r, 0, -a, true);
+          c.stroke();
+        }
+        c.globalAlpha = 1;
+      }
+      if (!opt.dyn || touch)
+        d > 0 &&
+          tag(
+            c,
+            `${AC.fnum(+(dist(last, cur) * M()).toFixed(M() > 1 ? 1 : 2))}  ${AC.fnum(+(G.norm(G.ang(sub(cur, last))) / AC.D2R).toFixed(1))}°`,
+            X(cur[0]) + 16,
+            Y(cur[1]) + 26,
+          );
+    }
+    if (tool && s && s.k === 'p' && guide) {
+      c.strokeStyle = col.snap;
+      c.lineWidth = 1;
+      c.setLineDash([2, 5]);
+      for (const [a, b] of guide) {
+        const u = G.unit(sub(b, a)),
+          k = 6000 / view.s;
+        c.beginPath();
+        c.moveTo(X(a[0]), Y(a[1]));
+        c.lineTo(X(a[0] + u[0] * k), Y(a[1] + u[1] * k));
+        c.stroke();
+      }
+      c.setLineDash([]);
     }
     if (!tool && sel.size && sel.size < 40)
       for (const i of sel) {
@@ -1108,9 +1292,9 @@
     if (snap && s && s.k === 'p') {
       const x = X(snap.p[0]),
         y = Y(snap.p[1]),
-        r = 7;
-      c.strokeStyle = col.acc;
-      c.lineWidth = 2.4;
+        r = touch ? 11 : 8;
+      c.strokeStyle = col.snap;
+      c.lineWidth = 2.6;
       c.beginPath();
       ({
         end: () => c.rect(x - r, y - r, 2 * r, 2 * r),
@@ -1166,7 +1350,8 @@
           near: 'ближайшая',
         }[snap.t],
         x + 14,
-        y - 14,
+        y - 16,
+        1,
       );
     }
     if (inside) {
@@ -1175,7 +1360,7 @@
         y = Math.round(Y(q[1])) + 0.5,
         k = s && s.k === 'p' ? 4e3 : 13;
       c.strokeStyle = col.ink;
-      c.globalAlpha = k > 99 ? 0.42 : 0.9;
+      c.globalAlpha = k > 99 ? 0.5 : 0.95;
       c.lineWidth = 1;
       c.beginPath();
       c.moveTo(x - k, y);
@@ -1188,16 +1373,16 @@
       c.globalAlpha = 1;
     }
   }
-  function tag(c, t, x, y) {
+  function tag(c, t, x, y, hot) {
     c.font = '500 13px "Golos Text",sans-serif';
     const w = c.measureText(t).width;
     x = Math.min(x, W - w - 14);
     y = Math.max(16, y);
-    c.fillStyle = col.bar;
+    c.fillStyle = hot ? col.snap : col.bar;
     c.beginPath();
     c.roundRect ? c.roundRect(x - 6, y - 14, w + 12, 20, 5) : c.rect(x - 6, y - 14, w + 12, 20);
     c.fill();
-    c.fillStyle = '#f1f7f5';
+    c.fillStyle = hot ? col.paper : col.barink;
     c.fillText(t, x, y);
   }
 
@@ -1206,12 +1391,14 @@
     touch = false;
   function findSnap(q, R) {
     let best = null;
-    const rk = { pin: 0, end: 0, int: 0, cen: 0.5, mid: 1, quad: 1.5, perp: 2, near: 9 },
-      put = (t, pt) => {
+    /* выигрывает ближайшая точка; добавка в долях радиуса только разводит почти равные */
+    const rk = { pin: 0, end: 0, int: 0.04, mid: 0.12, quad: 0.3, perp: 0.3, cen: 0.2, near: 1.5 },
+      put = (t, pt, far) => {
+        if (!opt.on[t]) return;
         const d = dist(pt, q);
-        if (d > R) return;
-        const w = d / R + rk[t];
-        if (!best || w < best.w) best = { t, p: pt, w };
+        if (d > R && !far) return;
+        const w = Math.min(d / R, 1) + rk[t] + (far ? 0.4 : 0);
+        if (!best || w < best.w - 1e-9) best = { t, p: pt, w };
       },
       nr = [];
     for (const e of doc.ents) {
@@ -1245,6 +1432,7 @@
         const n = G.sNear(s, q);
         if (n.d < R && nr.length < 40) {
           nr.push(s);
+          if (s.k === 'a' && Math.abs(s.w) > 6.28 && s.r < 4 * R) put('cen', s.c, 1); // навёл на круг: предлагаем центр
           if (last) {
             const t = G.sPar(s, last);
             if (t > 0 && t < 1) put('perp', G.sPt(s, t));
@@ -1257,37 +1445,230 @@
       for (let j = i + 1; j < nr.length; j++) for (const x of G.inter(nr[i], nr[j])) put('int', x.p);
     return best;
   }
+  const acquire = (p) => {
+    // запомнить точку для направляющих
+    trk = [p, ...trk.filter((q) => dist(p, q) > 1e-6)].slice(0, 6);
+  };
+  let hoverT = 0,
+    hoverP = null;
+  const stepR = () => (opt.step === 'auto' ? nice(4) : +opt.step) / M(),
+    rnd = (v, st) => (st ? Math.round(v / st) * st : v);
+  const PLANW = /^(SOCKET|SWITCH|PANEL|JBOX)/;
   function aim(x, y, tl) {
     raw = U(x, y);
-    const s = step();
-    snap = null;
+    const s = step(),
+      px = 1 / view.s;
+    snap = guide = null;
     let q = raw;
     if (s && s.k === 'p') {
-      if (opt.snap && !s.nosnap) snap = findSnap(raw, (tl || 12) / view.s);
-      if (snap) q = snap.p;
+      const st = s.nosnap ? 0 : stepR(),
+        lock = dynL !== null || dynA !== null;
+      if (tool === T.insert) T.insert.w = 0;
+      if (tool === T.insert && PLANW.test(T.insert.b) && stick((tl || 12) * 1.6 * px)) q = stick.p;
       else {
-        if (opt.ortho && last)
-          q = Math.abs(raw[0] - last[0]) > Math.abs(raw[1] - last[1]) ? [raw[0], last[1]] : [last[0], raw[1]];
-        if (opt.step && !s.nosnap)
-          q = q.map((v, i) => (opt.ortho && last && v === last[i] ? v : Math.round(v / opt.step) * opt.step));
+        if (opt.snap && !s.nosnap && !(dynL !== null && dynA !== null)) snap = findSnap(raw, (tl || 14) * px);
+        if (snap && !lock) {
+          q = snap.p;
+          const k = q.join();
+          if (k !== hoverP) ((hoverP = k), (hoverT = Date.now()));
+          else if (Date.now() - hoverT > 120) acquire(q);
+        } else {
+          hoverP = null;
+          if (last && !s.nosnap) {
+            const to = snap ? snap.p : raw,
+              v = sub(to, last),
+              d = Math.hypot(...v);
+            let a = d ? G.ang(v) : 0,
+              hot = false;
+            if (dynA !== null) ((a = dynA * AC.D2R), (hot = true));
+            else if (opt.ortho) ((a = (Math.round(a / (Math.PI / 2)) * Math.PI) / 2), (hot = true));
+            else if (opt.polar && tool.key !== 'rect' && !s.box) {
+              const i = opt.inc * AC.D2R,
+                b = Math.round(a / i) * i;
+              if (Math.abs(Math.sin(a - b)) * d < 9 * px) ((a = b), (hot = true));
+            }
+            if (hot || dynL !== null) {
+              const u = [Math.cos(a), Math.sin(a)];
+              let L = hot ? Math.max(0, v[0] * u[0] + v[1] * u[1]) : d;
+              if (dynL !== null) L = dynL / M();
+              else if (snap) L = Math.max(0, v[0] * u[0] + v[1] * u[1]);
+              else {
+                L = rnd(L, st);
+                // продолжение другой точки по горизонтали или вертикали
+                const ax = Math.abs(u[1]) < 1e-9 ? 0 : Math.abs(u[0]) < 1e-9 ? 1 : -1;
+                if (ax >= 0) {
+                  const t = trk.find(
+                    (t) => dist(t, last) > 1e-6 && Math.abs(t[ax] - raw[ax]) < 8 * px && (t[ax] - last[ax]) * u[ax] > 0,
+                  );
+                  if (t) {
+                    L = Math.abs(t[ax] - last[ax]);
+                    guide = [[t, add(last, G.mul(u, L))]];
+                    if (dist(...guide[0]) < 1e-9) guide = null;
+                  }
+                }
+              }
+              q = add(last, G.mul(u, L));
+              if (hot && L) guide = [...(guide || []), [last, q]];
+              snap = null;
+            } else q = align(raw, st, px);
+          } else q = s.nosnap ? raw : align(raw, st, px);
+        }
       }
     }
     cur = [N(q[0]), N(q[1])];
-    $('xy').textContent = `${AC.fnum(+cur[0].toFixed(2))}; ${AC.fnum(+cur[1].toFixed(2))}`;
+    if (s && s.k === 'p' && (snap || dynL !== null || dynA !== null || guide))
+      cur = q.slice(0, 2).map((v) => +v.toFixed(6));
+    $('xy').textContent =
+      `${AC.fnum(+(cur[0] * M()).toFixed(M() > 1 ? 0 : 2))}; ${AC.fnum(+(cur[1] * M()).toFixed(M() > 1 ? 0 : 2))}`;
     hover = null;
     if (!s || s.k === 's' || s.k === 'e' || s.nosnap) {
       const h = doc.pick(raw, (tl || 7) / view.s, (e) => !e.sys);
       hover = h ? h.e.id : null;
     }
     pv();
+    dynShow(x, y);
     paint();
   }
+  /* свободная точка: по шагу сетки и в линию с уже поставленными */
+  function align(r, st, px) {
+    const q = r.map((v) => rnd(v, st));
+    if (!opt.snap) return q;
+    const g = [];
+    for (const ax of [0, 1]) {
+      const t = trk.find((t) => Math.abs(t[ax] - r[ax]) < 7 * px);
+      if (t) ((q[ax] = t[ax]), g.push(t));
+    }
+    guide = g.map((t) => [t, q]).filter(([a, b]) => dist(a, b) > 1e-9);
+    if (!guide.length) guide = null;
+    return q;
+  }
+  /* розетки, выключатели и щиты прилипают к стене и поворачиваются от неё */
+  const BACK = AC.BACK;
+  function stick(R) {
+    let b = null;
+    for (const e of doc.ents) {
+      if (e.layer !== 'Стены' || e.t !== 'pline') continue;
+      const z = doc.bbox(e);
+      if (raw[0] < z[0] - R || raw[0] > z[2] + R || raw[1] < z[1] - R || raw[1] > z[3] + R) continue;
+      for (const s of doc.segs(e)) {
+        const n = G.sNear(s, raw);
+        if (s.k === 'l' && n.d < R && (!b || n.d < b.d)) b = { ...n, s };
+      }
+    }
+    if (!b) return false;
+    const u = G.unit(sub(b.s.b, b.s.a)),
+      // контур стены идёт против часовой, дырка (комната) по часовой: выбираем сторону, где курсор
+      side = Math.sign(G.crs(u, sub(raw, b.p))) || 1,
+      n = [-u[1] * side, u[0] * side],
+      st = stepR(),
+      ax = Math.abs(u[1]) < 1e-9 ? 0 : Math.abs(u[0]) < 1e-9 ? 1 : -1,
+      ln = dist(b.s.a, b.s.b),
+      t = ax < 0 || !st ? b.t * ln : (rnd(b.p[ax], st) - b.s.a[ax]) * u[ax];
+    // щит и коробка нарисованы от середины: ставим их спинкой к стене
+    stick.p = add(add(b.s.a, G.mul(u, Math.max(0, Math.min(ln, t)))), G.mul(n, BACK[T.insert.b] || 0));
+    T.insert.w = N(G.norm(G.ang(n)) / AC.D2R - 90 + 360) % 360;
+    return true;
+  }
+
+  /* ───────── Длина и угол у курсора ───────── */
+  const dynOff = () => {
+    dynL = dynA = null;
+    for (const i of ['dL', 'dA']) {
+      $(i).classList.remove('lk');
+      if (document.activeElement === $(i)) $(i).blur();
+    }
+  };
+  function dynShow(x, y) {
+    const s = step(),
+      on = !!(
+        tool &&
+        s &&
+        s.k === 'p' &&
+        last &&
+        (opt.dyn || touch) &&
+        !s.nosnap &&
+        !s.box &&
+        (tool.key !== 'rect' || 0)
+      ),
+      D = $('dyn');
+    if (!on) return void (D.hidden = true);
+    D.hidden = false;
+    D.classList.toggle('dock', touch);
+    $('dGo').hidden = !touch;
+    $('dLl').hidden = !!s.rot;
+    $('dAl').hidden = !!s.num && !s.rot;
+    $('dLl').firstChild.textContent = s.num ? 'Радиус, мм' : 'Длина, мм';
+    const v = sub(cur, last),
+      f = document.activeElement;
+    if (f !== $('dL'))
+      $('dL').value = String(+(dynL ?? Math.hypot(...v) * M()).toFixed(M() > 1 ? 1 : 2)).replace('.', ',');
+    if (f !== $('dA')) $('dA').value = String(+(dynA ?? G.norm(G.ang(v)) / AC.D2R).toFixed(1)).replace('.', ',');
+    if (touch || x === undefined) return;
+    const w = D.offsetWidth,
+      h = D.offsetHeight,
+      below = raw[1] < last[1];
+    D.style.left = Math.max(6, Math.min(W - w - 6, x + 20)) + 'px';
+    D.style.top = Math.max(6, Math.min(H - h - 6, below ? y + 20 : y - h - 16)) + 'px';
+  }
+  const dynVal = (i) => {
+    const t = i.value.trim().replace(/\s/g, '');
+    if (!t) return null;
+    const v = +t.replace(',', '.');
+    return isFinite(v) ? v : NaN;
+  };
+  function dynPut() {
+    const s = step(),
+      t = $('dL').value.trim();
+    if (!s || s.k !== 'p') return;
+    // координаты или «5000<45» прямо в поле длины
+    if (document.activeElement === $('dL') && /[<;@]|\d,\s*-?\d{3,}/.test(t)) {
+      const q = ptIn(t[0] === '@' ? t : '@' + t);
+      return q ? push(q) : toast('Не понял точку «' + t + '»');
+    }
+    if (s.rot) return dynA === null ? push(cur.slice()) : push(dynA);
+    if (s.num && dynL !== null) return push(dynL);
+    if (dynL !== null && !(dynL > 0)) return toast('Длина должна быть больше нуля');
+    reaim();
+    push(cur.slice());
+  }
+  const reaim = () => aim(X(raw[0]), Y(raw[1]), touch ? 20 : 12);
+  for (const [id, set] of [
+    ['dL', (v) => (dynL = v)],
+    ['dA', (v) => (dynA = v)],
+  ]) {
+    const i = $(id);
+    i.oninput = () => {
+      const v = dynVal(i);
+      set(v === null || Number.isNaN(v) ? null : v);
+      i.classList.toggle('lk', v !== null && !Number.isNaN(v));
+      reaim();
+    };
+    i.onfocus = () => i.select();
+    i.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        dynPut();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const o = $(id === 'dL' ? 'dA' : 'dL');
+        if (!o.parentElement.hidden) o.focus();
+      } else if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (dynL === null && dynA === null) return setTool(null);
+        dynOff();
+        reaim();
+      }
+    };
+  }
+  $('dGo').onclick = dynPut;
   function pv() {
     prev = null;
     const s = step();
     if (!tool || !tool.cmd || tool.nopv || !s) return;
     let a = args;
-    if (s.k === 'p') a = [...args, cur];
+    if (tool.live) a = args.length ? [args[args.length - 1], cur] : [];
+    else if (s.k === 'p') a = [...args, cur];
     else if (s.k !== 't') return;
     try {
       const c = tool.many ? tool.many(a) : tool.cmd(a);
@@ -1300,12 +1681,13 @@
   function click(x, y, add_, tl) {
     aim(x, y, tl);
     const s = step();
+    if (s && s.k === 'p' && last && dist(last, cur) < 1e-9 && !s.num) return; // двойной щелчок в ту же точку
     if (s && s.k === 'p') return push(cur.slice());
     if (s && s.k === 'e') {
       if (!hover) return toast('Здесь ничего нет');
       return push({ id: hover, p: raw.slice() });
     }
-    if (s && (s.k === 'n' || s.k === 't')) return $('cmd').focus();
+    if (s && (s.k === 'n' || s.k === 't')) return $('pill').querySelector('input').focus();
     if (hover) {
       if (sel.has(hover)) sel.delete(hover);
       else {
@@ -1329,7 +1711,7 @@
     pts.set(e.pointerId, q);
     touch = e.pointerType !== 'mouse';
     inside = true;
-    if (document.activeElement === $('cmd') && touch && !(step() && step().k === 't')) $('cmd').blur();
+    if (touch && /INPUT/.test(document.activeElement.tagName)) document.activeElement.blur();
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
       pin = { d: dist(a, b), m: G.mid(a, b), s: view.s, w: U(...G.mid(a, b)) };
@@ -1363,7 +1745,7 @@
     if (pin && pts.size > 1) {
       const [a, b] = [...pts.values()],
         m = G.mid(a, b);
-      view.s = Math.max(0.02, Math.min(400, (pin.s * dist(a, b)) / pin.d));
+      view.s = Math.max(0.0005, Math.min(4000, (pin.s * dist(a, b)) / pin.d));
       view.x = pin.w[0] - m[0] / view.s;
       view.y = pin.w[1] - (H - m[1]) / view.s;
       return draw();
@@ -1453,7 +1835,7 @@
       const q = loc(e),
         w = U(...q),
         k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016));
-      view.s = Math.max(0.02, Math.min(400, view.s * k));
+      view.s = Math.max(0.0005, Math.min(4000, view.s * k));
       view.x = w[0] - q[0] / view.s;
       view.y = w[1] - (H - q[1]) / view.s;
       draw();
@@ -1469,6 +1851,7 @@
       mine = document.activeElement === $('cmd'),
       empty = !$('cmd').value;
     if (document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape' && !$('mFile').hidden) return void ($('mFile').hidden = true);
     const c = e.ctrlKey || e.metaKey,
       k = e.key.toLowerCase(),
       cd = e.code;
@@ -1510,15 +1893,25 @@
       e.preventDefault();
       return $('tGrid').click();
     }
-    if (e.key === 'F8') {
+    const fk = { F8: 'tOrtho', F10: 'tPolar', F12: 'tDyn' }[e.key];
+    if (fk) {
       e.preventDefault();
-      return $('tOrtho').click();
+      return $(fk).click();
     }
     if ((e.key === ' ' && !(step() && step().k === 't')) || (e.key === 'Enter' && !inp)) {
       e.preventDefault();
       return enter();
     }
-    if (e.key.length === 1 && !inp) $('cmd').focus();
+    if (e.key.length === 1 && !inp) {
+      // цифра во время черчения сразу попадает в длину (или в угол при повороте)
+      if (/[\d.-]/.test(e.key) && !$('dyn').hidden) {
+        const i = $(step().rot ? 'dA' : 'dL');
+        i.focus();
+        i.value = '';
+        return;
+      }
+      $('cmd').focus();
+    }
   });
   $('cform').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1526,22 +1919,321 @@
     $('cmd').value = '';
     submit(v);
   });
+  /* несколько строк в командную строку: это скрипт от нейронки, выполняем сразу весь */
+  $('cmd').addEventListener('paste', (e) => {
+    const t = (e.clipboardData || self.clipboardData).getData('text');
+    if (!/\n\s*\S/.test(t.trim()) && !/^\s*```/.test(t)) return;
+    e.preventDefault();
+    script(t);
+  });
   for (const [b, k] of [
     ['tGrid', 'grid'],
     ['tSnap', 'snap'],
     ['tOrtho', 'ortho'],
     ['tLw', 'lw'],
-  ])
+    ['tPolar', 'polar'],
+    ['tDyn', 'dyn'],
+  ]) {
+    $(b).setAttribute('aria-pressed', String(opt[k]));
     $(b).onclick = () => {
       opt[k] = !opt[k];
-      $(b).setAttribute('aria-pressed', String(opt[k]));
+      if (k === 'ortho' && opt.ortho) opt.polar = false;
+      if (k === 'polar' && opt.polar) opt.ortho = false;
+      for (const [x, y] of [
+        ['tOrtho', 'ortho'],
+        ['tPolar', 'polar'],
+        [b, k],
+      ])
+        $(x).setAttribute('aria-pressed', String(opt[y]));
+      keepOpt();
+      dynShow();
       draw();
     };
-  $('step').onchange = () => (opt.step = +$('step').value);
+  }
+  $('tBg').onclick = () => {
+    opt.light = !opt.light;
+    keepOpt();
+    theme();
+    ribFill();
+    panels();
+  };
+  for (const [v, t] of [['auto', 'сам'], [0, 'нет'], ...[1, 5, 10, 50, 100, 500, 1000].map((v) => [v, v + ' мм'])])
+    $('step').append(el('option', { value: v, textContent: t, selected: String(opt.step) === String(v) }));
+  $('step').onchange = () => ((opt.step = $('step').value === 'auto' ? 'auto' : +$('step').value), keepOpt());
+  const SC = [0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000];
+  function scales() {
+    const m = M(),
+      S = $('mscale');
+    S.textContent = '';
+    for (const v of [...new Set([...SC, m])].sort((a, b) => a - b))
+      S.append(
+        el('option', {
+          value: v,
+          textContent: v < 1 ? `${N(1 / v)}:1` : `1:${String(v).replace('.', ',')}`,
+          selected: v === m,
+        }),
+      );
+  }
+  $('mscale').onchange = () => {
+    const v = +$('mscale').value;
+    setTool(null);
+    if (exec(`SET m=${v}`).ok && doc.ents.length)
+      toast('Настоящие размеры те же. Текст и обозначения стали другими относительно плана', 4500);
+    fit();
+  };
+  const popup = (at, items) => {
+    const m = $('mFile');
+    m.textContent = '';
+    m.append(...items);
+    m.hidden = false;
+    const r = at.getBoundingClientRect();
+    m.style.left = Math.max(6, Math.min(r.left - 60, innerWidth - m.offsetWidth - 6)) + 'px';
+    m.style.top = Math.max(6, r.top - m.offsetHeight - 6) + 'px';
+  };
+  $('mSnap').onclick = (e) => {
+    e.stopPropagation();
+    popup(
+      $('mSnap'),
+      Object.entries({
+        end: 'Конец линии',
+        mid: 'Середина',
+        int: 'Пересечение',
+        cen: 'Центр круга',
+        perp: 'Перпендикуляр',
+        quad: 'Край круга',
+        pin: 'Вывод блока',
+        near: 'Любое место на линии',
+      }).map(([k, t]) =>
+        el(
+          'label',
+          {},
+          el('input', {
+            type: 'checkbox',
+            checked: !!opt.on[k],
+            onchange: (e) => ((opt.on[k] = e.target.checked ? 1 : 0), keepOpt()),
+          }),
+          t,
+        ),
+      ),
+    );
+  };
+  const incName = () => ($('tPolar').textContent = `Углы ${String(opt.inc).replace('.', ',')}°`);
+  incName();
+  $('mPolar').onclick = (e) => {
+    e.stopPropagation();
+    popup(
+      $('mPolar'),
+      [5, 10, 15, 22.5, 30, 45, 90].map((v) =>
+        el('button', {
+          type: 'button',
+          textContent: `${String(v).replace('.', ',')}°${v === opt.inc ? '  сейчас' : ''}`,
+          onclick: () => (
+            (opt.inc = v),
+            (opt.polar = false),
+            incName(),
+            $('tPolar').click(),
+            ($('mFile').hidden = true)
+          ),
+        }),
+      ),
+    );
+  };
+
+  /* ───────── Лента ───────── */
+  const SVG = (k) => `<svg class="i"><path d="${I[k]}"/></svg>`,
+    act = (n, i, f, big) => ({ n, i, f, big });
+  const RIB = {
+    home: [
+      'Главная',
+      [
+        ['Чертить', ['line*', 'pline*', 'rect*', 'circle*', 'arc', 'ellipse', 'polygon', 'hatch', 'text', 'leader']],
+        [
+          'Править',
+          [
+            'move',
+            'copy',
+            'rotate',
+            'mirror',
+            'scale',
+            'offset',
+            'trim',
+            'extend',
+            'erase',
+            'fillet',
+            'chamfer',
+            'stretch',
+            'array',
+            'polar',
+            'break',
+            'join',
+            'explode',
+            'union',
+          ],
+        ],
+        ['Слой', ['@layer']],
+        ['Измерить', ['dist', 'area', 'win']],
+      ],
+    ],
+    bld: [
+      'Здание',
+      [
+        ['Стены и проёмы', ['wall*', 'door*', 'window*', 'gate*']],
+        ['Оси и размеры', ['#COLUMN', 'dim*', 'text', 'area', 'dist']],
+        ['Править', ['move', 'copy', 'erase', 'rotate', 'mirror', 'trim']],
+        ['Слой', ['@layer']],
+      ],
+    ],
+    el: [
+      'Электрика',
+      [
+        [
+          'План',
+          ['#SOCKET', '#SOCKET2', '#SOCKET44', '#SWITCH', '#SWITCH2', '#SWITCHP', '#LAMP', '#LAMPL', '#PANEL', '#JBOX'],
+        ],
+        ['Провода', ['wire*']],
+        ['Схема', ['#QF', '#QFD', '#QS', '#KM', '#PI', '#CABLE', '#GND', '#NODE']],
+        ['Ещё', [act('Все блоки', 'all', () => tab('blk'), 1), act('Расчёт щита', 'pnl', () => panelDlg(), 1)]],
+      ],
+    ],
+    dim: [
+      'Размеры и текст',
+      [
+        ['Размеры', ['dim*', 'dimali*', 'dimrad', 'dimdia', 'dimang']],
+        ['Надписи', ['text*', 'leader*', 'hatch*']],
+        ['Измерить', ['dist', 'area']],
+        ['Слой', ['@layer']],
+      ],
+    ],
+    out: [
+      'Лист и файлы',
+      [
+        ['Лист', [act('Лист и штамп', 'sheet', () => sheet(), 1), act('Проверка', 'chk', () => tab('chk'), 1)]],
+        [
+          'Сохранить',
+          [
+            act('DXF для AutoCAD', 'save', () => saveAs.dxf(), 1),
+            act('PDF', 'save', () => saveAs.pdf(), 1),
+            act('Картинка', 'save', () => saveAs.png(), 1),
+            act('Проект', 'save', () => saveAs.json(), 1),
+          ],
+        ],
+        ['Открыть', [act('Открыть файл', 'win', () => $('fOpen').click(), 1)]],
+      ],
+    ],
+  };
+  const putBlock = (n) => {
+    T.insert.b = n;
+    T.insert.n = AC.BNAME[n] || n;
+    T.insert.r = 0;
+    T.insert.m = false;
+    if (AC.LIB[n] && n !== 'COLUMN' && doc.s.cur !== 'Аппараты' && doc.s.layers['Аппараты'])
+      exec('LAYER Аппараты', { quiet: 1 });
+    setTool('insert');
+    if (innerWidth <= 860) panel(false);
+  };
+  let rtab = 'home';
+  function layerSel() {
+    const s = el('select', { onchange: () => (exec(`LAYER ${Q(s.value)}`, { quiet: 1 }), ribLayer()) });
+    s.className = 'lsel';
+    s.setAttribute('aria-label', 'Текущий слой');
+    return s;
+  }
+  function ribLayer() {
+    document.querySelectorAll('.lsel').forEach((s) => {
+      s.textContent = '';
+      for (const n in doc.s.layers) s.append(el('option', { value: n, textContent: n, selected: n === doc.s.cur }));
+    });
+  }
+  function ribFill() {
+    const R = $('rib');
+    R.textContent = '';
+    const w = el('div', { id: 'tools', className: 'on' });
+    const sb = el(
+      'button',
+      { type: 'button', className: 'big', innerHTML: SVG('ptr'), onclick: () => setTool(null) },
+      el('span', { textContent: 'Выбор' }),
+    );
+    sb.dataset.t = 'sel';
+    w.append(el('div', { className: 'gr' }, el('div', {}, sb), el('small', { textContent: 'Выбор' })));
+    for (const [cap, list] of RIB[rtab][1]) {
+      const g = el('div');
+      for (const x of list) {
+        if (x === '@layer') {
+          g.append(
+            layerSel(),
+            el(
+              'button',
+              { type: 'button', innerHTML: SVG('all'), onclick: () => tab('lay') },
+              el('span', { textContent: 'Все слои' }),
+            ),
+          );
+          continue;
+        }
+        let b;
+        if (typeof x === 'object')
+          b = el(
+            'button',
+            { type: 'button', className: x.big ? 'big' : '', innerHTML: SVG(x.i), onclick: x.f },
+            el('span', { textContent: x.n }),
+          );
+        else if (x[0] === '#') {
+          const n = x.slice(1);
+          b = el(
+            'button',
+            {
+              type: 'button',
+              className: 'blk',
+              innerHTML: thumbs(n),
+              title: AC.LIB[n].desc,
+              onclick: () => putBlock(n),
+            },
+            el('span', { textContent: AC.BNAME[n] || n }),
+          );
+        } else {
+          const big = x.endsWith('*'),
+            k = big ? x.slice(0, -1) : x;
+          b = el(
+            'button',
+            {
+              type: 'button',
+              className: big ? 'big' : '',
+              innerHTML: SVG(T[k].i),
+              title:
+                (T[k].a || '')
+                  .split(' ')
+                  .filter((q) => /[А-Я]/.test(q))
+                  .pop() || T[k].n,
+              onclick: () => setTool(k),
+            },
+            el('span', { textContent: T[k].n }),
+          );
+          b.dataset.t = k;
+        }
+        g.append(b);
+      }
+      w.append(el('div', { className: 'gr' }, g, el('small', { textContent: cap })));
+    }
+    R.append(w);
+    for (const k in RIB) $('rt-' + k).setAttribute('aria-selected', String(k === rtab));
+    ribLayer();
+    R.querySelectorAll('[data-t]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.t === (tool ? tool.key : 'sel'))),
+    );
+  }
+  for (const k in RIB)
+    $('rtabs').append(
+      el('button', {
+        type: 'button',
+        role: 'tab',
+        id: 'rt-' + k,
+        textContent: RIB[k][0],
+        onclick: () => ((rtab = k), ribFill(), ($('rib').scrollLeft = 0)),
+      }),
+    );
 
   /* ───────── Панели ───────── */
-  const TABS = { ai: 'Нейронка', prop: 'Свойства', lay: 'Слои', blk: 'Блоки', chk: 'Проверка', code: 'Скрипт' };
-  let tb = 'ai';
+  const TABS = { prop: 'Свойства', lay: 'Слои', blk: 'Блоки', ai: 'Нейронка', chk: 'Проверка', code: 'Команды' };
+  let tb = 'prop';
   for (const [k, n] of Object.entries(TABS))
     $('tabs').append(
       el('button', { type: 'button', role: 'tab', textContent: n, id: 't-' + k, onclick: () => tab(k) }),
@@ -1580,6 +2272,8 @@
       [5, 'синий'],
       [6, 'фиолетовый'],
       [8, 'серый'],
+      [30, 'оранжевый'],
+      [150, 'ярко-синий'],
     ],
     LTS = [
       ['CONTINUOUS', 'сплошная'],
@@ -1590,6 +2284,8 @@
     ],
     LWT = [0.18, 0.25, 0.35, 0.4, 0.5, 0.6, 0.7, 1, 1.2, 1.4, 2].map((v) => [v, AC.fnum(v) + ' мм']);
   function panels() {
+    ribLayer();
+    scales();
     if ($('main').classList.contains('nop')) return;
     (({ prop: pProp, lay: pLay, blk: pBlk, chk: pChk })[tb] || (() => {}))();
   }
@@ -1641,26 +2337,9 @@
             (v) => exec(`SET tick=${v}`),
           ),
         ),
-        fld(
-          'Масштаб вида',
-          pick(
-            [
-              [0.2, '5:1'],
-              [0.5, '2:1'],
-              [1, '1:1'],
-              [2, '1:2'],
-              [2.5, '1:2,5'],
-              [5, '1:5'],
-              [10, '1:10'],
-              [20, '1:20'],
-              [50, '1:50'],
-              [100, '1:100'],
-            ],
-            doc.s.set.lf,
-            (v) => exec(`SET lf=${v}`),
-          ),
-        ),
-        el('p', { textContent: 'Масштаб вида умножает числа в новых размерах. Сам вид черти уменьшенным.' }),
+        el('p', {
+          textContent: 'Масштаб чертежа меняется внизу. Длины вводи настоящие, программа сама уменьшит их для листа.',
+        }),
       );
       return;
     }
@@ -1723,7 +2402,7 @@
         P.append(
           fld(
             'Радиус',
-            inp(AC.fnum(e.r), (v) => +v.replace(',', '.') > 0 && set(`r=${+v.replace(',', '.')}`), {
+            inp(AC.fnum(e.r * M()), (v) => +v.replace(',', '.') > 0 && set(`r=${+v.replace(',', '.')}`), {
               inputMode: 'decimal',
             }),
           ),
@@ -1827,18 +2506,48 @@
       )
       .join('')}</svg>`;
   };
-  let blkHtml = null;
+  const blkHtml = {};
+  function thumbs(n) {
+    return (blkHtml[n] = blkHtml[n] || thumb(n));
+  }
+  let bq = '';
   function pBlk() {
     const P = $('p-blk');
-    if (!blkHtml) {
-      blkHtml = {};
-      for (const n in AC.LIB) blkHtml[n] = thumb(n);
-    }
+    if (document.activeElement && document.activeElement.id === 'bFind') return;
+    P.textContent = '';
+    P.append(
+      el('input', {
+        className: 'inp',
+        id: 'bFind',
+        type: 'search',
+        placeholder: 'Найти блок: розетка, автомат',
+        value: bq,
+        oninput: (e) => ((bq = e.target.value), blkList()),
+      }),
+      el('div', { id: 'bList', style: 'display:grid;gap:9px' }),
+    );
+    blkList();
+  }
+  function blkList() {
+    const P = $('bList'),
+      want = (n) =>
+        !bq.trim() ||
+        ((AC.BNAME[n] || '') + ' ' + n + ' ' + ((AC.LIB[n] || {}).desc || ''))
+          .toLowerCase()
+          .includes(bq.trim().toLowerCase());
     P.textContent = '';
     const own = Object.keys(doc.s.blocks).filter((n) => !AC.LIB[n] && !doc.s.blocks[n].sys && n[0] !== '*'),
       gr = {};
-    for (const b of Object.values(AC.LIB)) (gr[b.group] = gr[b.group] || []).push(b.name);
-    if (own.length) gr['Свои блоки'] = own;
+    for (const g of ['План', 'Коммутация', 'Защита', 'Соединения']) gr[g === 'План' ? 'На плане' : g] = [];
+    for (const b of Object.values(AC.LIB))
+      if (b.name !== 'COLUMN' && want(b.name))
+        (gr[b.group === 'План' ? 'На плане' : b.group] = gr[b.group === 'План' ? 'На плане' : b.group] || []).push(
+          b.name,
+        );
+    if (own.length) gr['Свои блоки'] = own.filter((n) => !/^(ДВЕРЬ|ОКНО|ВОРОТА)/.test(n) && want(n));
+    for (const g in gr) if (!gr[g].length) delete gr[g];
+    if (!Object.keys(gr).length)
+      P.append(el('p', { textContent: 'Такого блока нет. Сейчас в библиотеке только электрика.' }));
     if (sel.size)
       P.append(
         el('button', {
@@ -1859,34 +2568,11 @@
       for (const n of ns) {
         const b = el('button', {
           type: 'button',
-          innerHTML: blkHtml[n] || icon('rect'),
+          innerHTML: AC.LIB[n] ? thumbs(n) : icon('rect'),
           title: (AC.LIB[n] || {}).desc || n,
-          onclick: () => {
-            T.insert.b = n;
-            T.insert.r = 0;
-            T.insert.m = false;
-            if (doc.s.layers['Аппараты'] && AC.LIB[n] && AC.LIB[n].group !== 'План' && doc.s.cur !== 'Аппараты')
-              exec('LAYER Аппараты', { quiet: 1 });
-            setTool('insert');
-            if (innerWidth <= 860) panel(false);
-          },
+          onclick: () => putBlock(n),
         });
-        b.append(
-          el('span', {
-            textContent:
-              {
-                NODE: 'Узел',
-                CABLE: 'Кабель',
-                INPUT: 'Ввод',
-                GND: 'Земля',
-                SOCKET: 'Розетка',
-                SWITCH: 'Выключатель',
-                LAMP: 'Светильник',
-                PANEL: 'Щит',
-                COLUMN: 'Ось',
-              }[n] || n,
-          }),
-        );
+        b.append(el('span', { textContent: AC.BNAME[n] || n }));
         d.append(b);
       }
       P.append(d);
@@ -1944,12 +2630,72 @@
         }),
       );
   }
-  $('runCode').onclick = () => {
-    const r = exec(AC.bare($('code').value), { quiet: 1 });
-    $('codeOut').textContent = r.ok
-      ? `Готово: добавлено ${r.added.length}, изменено ${r.changed.length}, удалено ${r.removed.length}\n${r.log.join('\n')}`
-      : `Строка ${r.line}: ${r.error}\nЧертёж не изменился.`;
-    if (r.ok) fit();
+  /* Команды от нейронки: целиком или никак */
+  let badText = '';
+  function script(t) {
+    let c = AC.bare(t).replace(/^\s*Команды:?\s*$/im, '');
+    const has = doc.ents.length > 0;
+    // лист по старым правилам, без настоящего масштаба: это отдельный новый чертёж
+    if (
+      /^\s*(SHEET|ЛИСТ)\b/im.test(c) &&
+      !/^\s*(NEW|НОВЫЙ)\b/im.test(c) &&
+      !/^\s*(SET|НАСТРОЙКА)\b[^\n]*\b(m|масштаб)=/im.test(c)
+    )
+      c = 'NEW\n' + c;
+    setTool(null);
+    const r = exec(c, { quiet: 1 });
+    if (r.ok) {
+      $('hello').hidden = true;
+      fit();
+      const n = doc.check().filter((x) => x.lv === 'err').length,
+        m = `Начерчено: добавлено ${r.added.length}, изменено ${r.changed.length}, удалено ${r.removed.length}.${n ? ` Проверка нашла ошибок: ${n}, смотри вкладку «Проверка».` : ''}${/^NEW/.test(c) && has ? ' Прежний чертёж вернёт кнопка отмены.' : ''}`;
+      log(m);
+      toast(m, 5000);
+      badText = '';
+    } else {
+      const ln = r.line - (c.startsWith('NEW\n') && !/^\s*NEW/i.test(AC.bare(t)) ? 1 : 0),
+        src = (AC.bare(t).split('\n')[ln - 1] || '').trim();
+      badText = `AutoCraft не выполнил команды. Ошибка в строке ${ln}: ${r.error}\nСтрока: ${src}\nИсправь и пришли все команды заново, без пояснений.`;
+      toast(`Строка ${ln}: ${r.error}. Чертёж не изменился`, 7000);
+    }
+    for (const id of ['codeOut', 'wOut']) {
+      const o = $(id);
+      o.textContent = r.ok ? 'Готово, начерчено.' : badText.split('\n').slice(0, 2).join('\n');
+      o.className = r.ok ? '' : 'bad';
+      if (!r.ok)
+        o.append(
+          el('br'),
+          el('button', {
+            type: 'button',
+            className: 'btn',
+            style: 'margin-top:8px',
+            textContent: 'Скопировать ошибку для нейронки',
+            onclick: () => clip(badText, 'Ошибка скопирована, вставь её в чат нейронки'),
+          }),
+        );
+    }
+    if (!r.ok) tab(innerWidth <= 860 || tb === 'ai' ? tb : 'code');
+    return r;
+  }
+  $('runCode').onclick = () => $('code').value.trim() && script($('code').value);
+  $('wCopy').onclick = () => {
+    const w = $('want').value.trim();
+    if (!w) return ($('want').focus(), toast('Сначала напиши, что начертить'));
+    clip(
+      `Ты чертишь в программе AutoCraft. Ответь ТОЛЬКО командами этого языка одним блоком кода, без пояснений.\n\n${AC.help()}\n\nСЕЙЧАС: ${doc.ents.length ? `чертёж открыт, масштаб 1:${M()}${M() > 1 ? ', точки уже в настоящих мм' : ''}. ${doc.summary()}. Если просят новый чертёж, начни с NEW` : 'чертёж пустой, начни с NEW и SET m=100'}.\n\nЗАДАНИЕ: ${w}`,
+      'Задание скопировано. Вставь его в чат нейронки',
+    );
+  };
+  $('wPaste').onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t.trim()) return script(t);
+      toast('В буфере пусто. Скопируй ответ нейронки');
+    } catch {
+      tab('code');
+      $('code').focus();
+      toast('Вставь ответ сюда и нажми «Выполнить»', 4500);
+    }
   };
   const clip = async (t, ok) => {
     try {
@@ -1962,11 +2708,6 @@
     }
   };
   $('copyLog').onclick = () => clip(hist.join('\n'), 'История скопирована');
-  $('copyHelp').onclick = () =>
-    clip(
-      `Ты чертишь в программе AutoCraft. Ответь только командами этого языка, без пояснений.\n\n${AC.help()}\n\nЗадание: `,
-      'Инструкция скопирована. Вставь её в нейронку, допиши задание, ответ вставь на вкладке «Скрипт»',
-    );
   const help = () => {
     $('help').textContent = AC.help();
     $('dHelp').showModal();
@@ -1984,9 +2725,27 @@
     ],
     PTOP = [
       ['name', 'Имя щита', 'ЩР-1', 1],
-      ['ph', 'Фаз', 3, 0, [[3, '3 фазы, 380 В'], [1, '1 фаза, 220 В']]],
+      [
+        'ph',
+        'Фаз',
+        3,
+        0,
+        [
+          [3, '3 фазы, 380 В'],
+          [1, '1 фаза, 220 В'],
+        ],
+      ],
       ['len', 'Кабель до щита, м', 18],
-      ['lay', 'Где проложен', 'air', 1, [['air', 'по зданию'], ['earth', 'в земле']]],
+      [
+        'lay',
+        'Где проложен',
+        'air',
+        1,
+        [
+          ['air', 'по зданию'],
+          ['earth', 'в земле'],
+        ],
+      ],
       ['ks', 'Коэф. спроса Kс', 0.6],
       ['lim', 'Разрешено, кВт', ''],
       ['ik1', 'Iк1 в начале кабеля, А', ''],
@@ -2008,7 +2767,13 @@
     const o = {},
       num = (v) => (v === '' || v === undefined || v === null ? undefined : String(v).replace(',', '.'));
     for (const [k, , , str] of PTOP) o[k] = str ? pn[k] : num(pn[k]);
-    o.loads = pn.loads.map((l, i) => ({ ...l, name: l.name || 'Линия ' + (i + 1), p: num(l.p), len: num(l.len), ph: num(l.ph) }));
+    o.loads = pn.loads.map((l, i) => ({
+      ...l,
+      name: l.name || 'Линия ' + (i + 1),
+      p: num(l.p),
+      len: num(l.len),
+      ph: num(l.ph),
+    }));
     return o;
   };
   function pCalc() {
@@ -2028,29 +2793,39 @@
       pR = AC.elec.calc(pInput());
     } catch (e) {
       S.append(el('div', { className: 'no', textContent: e.message }));
-      pn.loads.forEach((l, i) => rows[i] && e.message.startsWith(`«${l.name || 'Линия ' + (i + 1)}»`) && rows[i].classList.add('bad'));
+      pn.loads.forEach(
+        (l, i) => rows[i] && e.message.startsWith(`«${l.name || 'Линия ' + (i + 1)}»`) && rows[i].classList.add('bad'),
+      );
     }
     for (const b of ['pDraw', 'pSpec', 'pCsv']) $(b).disabled = !pR;
     if (pR) $('pPst').href = AC.elec.pst(pR);
     else $('pPst').removeAttribute('href');
     if (!pR) return;
     pR.loads.forEach((x, i) =>
-      rows[i].querySelector('output').append(
-        el('b', { textContent: `${x.rcd ? 'АВДТ ' : ''}${x.curve}${x.in}, кабель ${x.ph === 3 ? 5 : 3}×${String(x.s).replace('.', ',')}` }),
-        el('br'),
-        `${n(x.i)} А, ΔU ${n(x.duS, 2)} %, Iк1 ${Math.round(x.ik)} А`,
-      ),
+      rows[i]
+        .querySelector('output')
+        .append(
+          el('b', {
+            textContent: `${x.rcd ? 'АВДТ ' : ''}${x.curve}${x.in}, кабель ${x.ph === 3 ? 5 : 3}×${String(x.s).replace('.', ',')}`,
+          }),
+          el('br'),
+          `${n(x.i)} А, ΔU ${n(x.duS, 2)} %, Iк1 ${Math.round(x.ik)} А`,
+        ),
     );
     const M = pR.main;
     S.append(
       el('b', { textContent: `Ввод ${M.curve}${M.in}, кабель ${M.cable}, корпус на ${M.box} модулей` }),
-      el('div', { textContent: `Pу ${n(M.pu, 2)} кВт, Pр ${n(M.pr, 2)} кВт, ток ${n(M.i)} А${pR.ph === 3 ? `, перекос фаз ${Math.round(M.skew)} %` : ''}` }),
+      el('div', {
+        textContent: `Pу ${n(M.pu, 2)} кВт, Pр ${n(M.pr, 2)} кВт, ток ${n(M.i)} А${pR.ph === 3 ? `, перекос фаз ${Math.round(M.skew)} %` : ''}`,
+      }),
     );
     if (pR.warn.length) S.append(el('ul', {}, ...pR.warn.map((w) => el('li', { textContent: w }))));
   }
   const pField = (cls, label, val, set, opts, dec) => {
     const i = opts ? el('select') : el('input', { value: val ?? '', ...(dec ? { inputMode: 'decimal' } : {}) });
-    if (opts) for (const [v, t] of opts) i.append(el('option', { value: v, textContent: t, selected: String(v) === String(val) }));
+    if (opts)
+      for (const [v, t] of opts)
+        i.append(el('option', { value: v, textContent: t, selected: String(v) === String(val) }));
     i.addEventListener(opts ? 'change' : 'input', () => {
       set(i.value);
       pCalc();
@@ -2070,7 +2845,10 @@
           f('pt', 'Что это', 'type', PTYPES),
           f('', 'кВт', 'p', null, 1),
           f('', 'Длина, м', 'len', null, 1),
-          f('ph', 'Фаз', 'ph', [[1, '1'], [3, '3']]),
+          f('ph', 'Фаз', 'ph', [
+            [1, '1'],
+            [3, '3'],
+          ]),
           el('output'),
           el('button', {
             type: 'button',
@@ -2090,9 +2868,23 @@
   function panelDlg() {
     const s = doc.s.panel;
     if (s && s.loads.length) {
-      pn = { ...Object.fromEntries(PTOP.map((f) => [f[0], ''])), name: 'ЩР', ph: 3, lay: 'air', from: 'ввод', ...s, loads: s.loads.map((l) => ({ ph: 1, ...l })) };
+      pn = {
+        ...Object.fromEntries(PTOP.map((f) => [f[0], ''])),
+        name: 'ЩР',
+        ph: 3,
+        lay: 'air',
+        from: 'ввод',
+        ...s,
+        loads: s.loads.map((l) => ({ ph: 1, ...l })),
+      };
       pn.lay = /earth|земля/i.test(pn.lay) ? 'earth' : 'air';
-      for (const l of pn.loads) l.type = PTYPES[Object.keys(AC.elec.TYPES).findIndex((k) => AC.elec.TYPES[k].w.split(' ').includes(String(l.type || 'other').toLowerCase()))]?.[0] || 'прочее';
+      for (const l of pn.loads)
+        l.type =
+          PTYPES[
+            Object.keys(AC.elec.TYPES).findIndex((k) =>
+              AC.elec.TYPES[k].w.split(' ').includes(String(l.type || 'other').toLowerCase()),
+            )
+          ]?.[0] || 'прочее';
     } else if (!pn) {
       try {
         pn = JSON.parse(localStorage.getItem(PLS));
@@ -2107,12 +2899,21 @@
     if (!$('dPanel').open) $('dPanel').showModal();
   }
   const pScript = (what) => {
-    const kv = (o, ks) => ks.filter((k) => o[k] !== undefined && o[k] !== '' && o[k] !== null).map((k) => `${k}=${typeof o[k] === 'string' && isNaN(+o[k]) ? Q(o[k]) : o[k]}`).join(' '),
+    const kv = (o, ks) =>
+        ks
+          .filter((k) => o[k] !== undefined && o[k] !== '' && o[k] !== null)
+          .map((k) => `${k}=${typeof o[k] === 'string' && isNaN(+o[k]) ? Q(o[k]) : o[k]}`)
+          .join(' '),
       o = pInput();
     return [
       'NEW',
-      `PANEL ${Q(o.name || 'ЩР')} ${kv(o, ['ph', 'len', 'ks', 'ik1', 'ik3', 'lim', 'lay', 'from', 'u', 'kg', 'mark', 'fmark'].filter((k) => k in o))}`,
-      ...o.loads.map((l) => `LOAD ${Q(l.name)} ${kv(l, ['type', 'p', 'len', 'ph', 'cos', 'eta', 'kp', 'rcd', 'phase', 's'])}`),
+      `PANEL ${Q(o.name || 'ЩР')} ${kv(
+        o,
+        ['ph', 'len', 'ks', 'ik1', 'ik3', 'lim', 'lay', 'from', 'u', 'kg', 'mark', 'fmark'].filter((k) => k in o),
+      )}`,
+      ...o.loads.map(
+        (l) => `LOAD ${Q(l.name)} ${kv(l, ['type', 'p', 'len', 'ph', 'cos', 'eta', 'kp', 'rcd', 'phase', 's'])}`,
+      ),
       `PANELDRAW what=${what}`,
     ].join('\n');
   };
@@ -2125,7 +2926,12 @@
     cloudId = null;
     $('dPanel').close();
     fit();
-    toast(what === 'spec' ? 'Спецификация готова. Прежний чертёж вернёт отмена' : 'Схема готова. Прежний чертёж вернёт отмена', 4000);
+    toast(
+      what === 'spec'
+        ? 'Спецификация готова. Прежний чертёж вернёт отмена'
+        : 'Схема готова. Прежний чертёж вернёт отмена',
+      4000,
+    );
   };
   $('pAdd').onclick = () => {
     pn.loads.push({ name: '', type: 'розетки', p: 1, len: 15, ph: 1 });
@@ -2141,12 +2947,6 @@
     give(n + '.csv', c);
   };
   $('pClose').onclick = () => $('dPanel').close();
-  {
-    const b = el('button', { type: 'button', onclick: panelDlg, innerHTML: '<svg class="i"><path d="M4 3h16v18H4zM8 7v4M12 7v4M16 7v4M8 15h8"/></svg>' }, el('span', { textContent: 'Щит' })),
-      after = $('tools').querySelector('[data-t="sel"]');
-    if (after) after.after(b);
-    else $('tools').prepend(b);
-  }
 
   /* ───────── Штамп ───────── */
   function sheet() {
@@ -2177,10 +2977,19 @@
         s ? s.form : 3,
         () => draws(),
       );
+    const scl = pick(
+      [
+        ...(doc.ents.some((e) => !e.sys) ? [['auto', 'подобрать, чтобы влезло']] : []),
+        ...SC.map((v) => [v, v < 1 ? `${N(1 / v)}:1` : `1:${v}`]),
+      ],
+      s || !doc.ents.length ? M() : 'auto',
+      () => {},
+    );
+    scl.id = 'sf-m';
     fm.id = 'sf-fmt';
     or.id = 'sf-or';
     fr.id = 'sf-form';
-    g.append(fld('Формат', fm), fld('Лист', or), fld('Штамп', fr));
+    g.append(fld('Формат', fm), fld('Лист', or), fld('Масштаб', scl), fld('Штамп', fr));
     const bx = {};
     for (const [k, t] of Object.entries(AC.FIELDS)) {
       const i = el('input', { value: v[k] || '', id: 'sf-' + k });
@@ -2199,8 +3008,35 @@
       const o = Object.keys(AC.FIELDS)
         .map((k) => `${k}=${Q($('sf-' + k).value)}`)
         .join(' ');
-      const nw = !doc.s.sheet;
-      if (exec(`SHEET ${fm.value}${or.value === 'P' ? ' PORTRAIT' : ' LANDSCAPE'} form=${fr.value} ${o}`).ok) {
+      const nw = !doc.s.sheet,
+        own = doc.ents.filter((e) => !e.sys),
+        u0 = doc.undoS.length,
+        [a, b] = AC.SIZES[fm.value],
+        [SW, SH] = (or.value === 'P') === a < b ? [a, b] : [b, a],
+        box = () => own.map((e) => doc.bbox(doc.byId(e.id))).reduce(G.boxU),
+        room = [SW - 45, SH - 85]; // место над штампом
+      let ms = scl.value;
+      if (ms === 'auto') {
+        const q = box(),
+          w = (q[2] - q[0]) * M(),
+          h = (q[3] - q[1]) * M();
+        ms = SC.find((v) => v >= 1 && w / v <= room[0] && h / v <= room[1]) || 1000;
+      }
+      if (+ms !== M()) exec(`SET m=${ms}`, { quiet: 1 });
+      if (
+        exec(
+          `SHEET ${fm.value}${or.value === 'P' ? ' PORTRAIT' : ' LANDSCAPE'} form=${fr.value} ${o}${$('sf-scale').value || M() === 1 ? '' : ` scale="1:${M()}"`}`,
+        ).ok
+      ) {
+        if (nw && own.length) {
+          // чертёж по центру свободного места
+          const q = box(),
+            d = [20 + (SW - 25) / 2 - (q[0] + q[2]) / 2, 62 + (SH - 67) / 2 - (q[1] + q[3]) / 2];
+          exec(`MOVE ${ids(own.map((e) => e.id))} @${F(d)}`, { quiet: 1 });
+          if (q[2] - q[0] > SW - 25 || q[3] - q[1] > SH - 67)
+            toast('Чертёж не помещается на лист. Возьми масштаб мельче или формат больше', 6000);
+        }
+        if (doc.undoS.length > u0 + 1) doc.undoS.splice(u0 + 1);
         if ($('sf-title').value.trim()) title = $('sf-title').value.trim();
         fit();
       }
@@ -2312,7 +3148,13 @@
     png: async () => give(fname() + '.png', await png(3300)),
     json: () => give(fname() + '.json', JSON.stringify(doc)),
   };
+  /* старые чертежи с SET lf=100: показываем настоящие размеры, сам чертёж не меняем */
+  const adopt = (d) => {
+    const s = d.s.set;
+    if ((s.m || 1) === 1 && s.lf !== 1 && s.lf > 0) d.s.set = { ...s, m: s.lf };
+  };
   function load(d, t, id) {
+    adopt(d);
     doc = d;
     title = t || 'Чертёж';
     cloudId = id || null;
@@ -2334,7 +3176,15 @@
         d = new AC.Doc();
         const r = d.run(new TextDecoder().decode(b));
         if (!r.ok) throw new AC.Err(`Строка ${r.line}: ${r.error}`);
-      } else d = AC.fromDXF(b);
+      } else {
+        const sk = (d = AC.fromDXF(b)).skipped,
+          q = d.extents(),
+          w = Math.max(q[2] - q[0], q[3] - q[1]);
+        // обычный файл AutoCAD начерчен в настоящих мм: подбираем масштаб листа
+        if (!d.s.set.m && !d.s.sheet && w > 1500)
+          AC.paper(d, SC.find((v) => v >= 1 && w / v <= 420) || Math.ceil(w / 420 / 100) * 100);
+        d.skipped = sk;
+      }
       load(d, f.name.replace(/\.\w+$/, ''));
       const k = Object.entries(d.skipped || {});
       toast(
@@ -2360,7 +3210,18 @@
     if (!r.ok) return toast(r.error);
     load(d, self.ACExamples[k].name);
     $('code').value = self.ACExamples[k].code;
+    $('hello').hidden = true;
   };
+  const blank = () => {
+    setTool(null);
+    exec('NEW\nSET m=100 dh=2.5 tick=1\nLAYER Основная', { quiet: 1 });
+    title = 'Чертёж';
+    fit([0, 0, 160, 110]);
+    $('hello').hidden = false;
+  };
+  $('hWall').onclick = () => ((rtab = 'bld'), ribFill(), setTool('wall'));
+  $('hOpen').onclick = () => $('fOpen').click();
+  $('hEx').onclick = () => example(self.ACExamples.shop ? 'shop' : Object.keys(self.ACExamples).pop());
   function fileMenu() {
     const m = $('mFile');
     m.textContent = '';
@@ -2380,11 +3241,10 @@
         ),
       );
     b('Новый чертёж', 'Текущий можно вернуть кнопкой отмены', () => {
-      exec('NEW');
-      title = 'Чертёж';
+      blank();
       cloudId = null;
-      sheet();
     });
+    b('Лист и штамп', 'Рамка по ГОСТ, масштаб подберётся сам', sheet);
     b('Расчёт щита', 'Автоматы, кабели, схема и спецификация', panelDlg);
     b('Открыть файл', 'DXF из AutoCAD, проект JSON или скрипт', () => $('fOpen').click());
     m.append(el('hr'));
@@ -2666,18 +3526,14 @@
     if (!$('mFile').hidden && !$('mFile').contains(e.target) && !$('bFile').contains(e.target))
       $('mFile').hidden = true;
   });
-  $('bSheet').onclick = sheet;
   $('bUndo').onclick = undo;
   $('bRedo').onclick = redo;
   $('bFit').onclick = () => fit();
   $('bAI').onclick = () => ($('main').classList.contains('nop') || tb !== 'ai' ? tab('ai') : panel(false));
   $('xSide').onclick = () => panel(false);
-  $('bPanel').onclick = () => ($('main').classList.contains('nop') ? tab(tb === 'ai' ? 'prop' : tb) : panel(false));
+  $('bPanel').onclick = () => ($('main').classList.contains('nop') ? tab(tb) : panel(false));
   const roS = new ResizeObserver(size);
   roS.observe(st);
-  const moT = new MutationObserver(theme);
-  moT.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme);
   function start(d) {
     let ex = 0,
       s = d && d.doc ? d : null;
@@ -2685,7 +3541,8 @@
       try {
         s = JSON.parse(localStorage.getItem(LS));
       } catch {}
-    tab('ai');
+    ribFill();
+    tab('prop');
     if (innerWidth <= 860) panel(false);
     theme();
     if (s && s.doc && s.doc.ents && s.doc.ents.length) {
@@ -2696,25 +3553,23 @@
         load(q, s.title, s.cloudId);
         hist = s.hist || [];
       } catch {
-        example('ktp');
+        blank();
         ex = 1;
       }
     } else {
-      example('ktp');
+      blank();
       ex = 1;
     }
     size();
-    fit();
-    log('Готово. Набери команду или выбери инструмент. Справка: ?');
+    ex ? fit([0, 0, 160, 110]) : fit();
+    doc.undoS = ex ? [] : doc.undoS;
+    changed();
+    log('Готово. Выбери инструмент сверху или набери команду. Справка: ?');
     const ai = !!(self.claude && self.claude.use); // вне Claude своей нейронки у страницы нет
-    for (const el_ of [$('ideas'), $('ask'), $('send').parentElement, $('deep').parentElement]) el_.hidden = !ai;
-    say(
-      (ai
-        ? 'Опиши чертёж словами, и я начерчу его прямо здесь. Можно приложить фото эскиза.'
-        : 'Своей нейронки у этой страницы нет, но чертить словами можно через любую другую. 1) Нажми «Скопировать инструкцию» и вставь её в ChatGPT, Claude, DeepSeek или другую. 2) Допиши, что начертить. 3) Ответ вставь на вкладке «Скрипт» и нажми «Выполнить».') +
-        (ex ? ' Сейчас открыт пример, другие лежат в меню «Файл».' : ''),
-      'a',
-    );
+    for (const el_ of [$('ideas'), $('ask'), $('send').parentElement, $('deep').parentElement, $('chat')])
+      el_.hidden = !ai;
+    $('outs').hidden = ai;
+    if (ai) say('Опиши чертёж словами, и я начерчу его прямо здесь. Можно приложить фото эскиза.', 'a');
   }
   const hot = self.claude && self.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(state);
@@ -2750,5 +3605,17 @@
     get tool() {
       return tool;
     },
+    get cur() {
+      return cur.map((v) => +(v * M()).toFixed(3));
+    },
+    get snap() {
+      return snap && snap.t;
+    },
+    get args() {
+      return args;
+    },
+    setTool,
+    script,
+    M,
   };
 }

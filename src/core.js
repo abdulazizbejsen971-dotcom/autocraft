@@ -4,7 +4,7 @@
   else root.AutoCraft = factory(root.ACFont);
 })(typeof self !== 'undefined' ? self : this, function (FONT) {
   'use strict';
-  const AC = { version: '1.4.0' };
+  const AC = { version: '1.5.0' };
   const PI = Math.PI,
     TAU = 2 * PI,
     D2R = PI / 180,
@@ -285,6 +285,36 @@
     loopCache.set(key, out);
     return out;
   }
+  const boxCache = new Map();
+  function inkX(ch) {
+    if (!boxCache.has(ch)) {
+      let a = Infinity,
+        b = -Infinity;
+      for (const l of glyphLoops(ch))
+        for (const q of l) {
+          a = Math.min(a, q[0]);
+          b = Math.max(b, q[0]);
+        }
+      boxCache.set(ch, a < b ? [a, b] : null);
+    }
+    return boxCache.get(ch);
+  }
+  // Буквы наклонены на 15°, поэтому середина надписи и середина её ширины не совпадают.
+  // Возвращает сдвиг, после которого видимая часть надписи стоит ровно по центру.
+  function inkShift(s, h, wf = 1) {
+    let x = 0,
+      a = Infinity,
+      b = -Infinity;
+    for (const c of spec(s)) {
+      const k = c.trim() && inkX(c);
+      if (k) {
+        a = Math.min(a, x + k[0]);
+        b = Math.max(b, x + k[1]);
+      }
+      x += glyph(c)[0];
+    }
+    return a < b ? ((x - a - b) / 2 / FONT.cap) * h * wf : 0;
+  }
   function textLines(e) {
     // строки текста с опорными точками слева на базовой линии
     const ls = spec(e.s).split('\n'),
@@ -297,7 +327,7 @@
     let y0 = al[0] === 't' ? -h : al[0] === 'm' ? H / 2 - h : H - h;
     return ls.map((s, i) => {
       const w = textW(s, h, wf),
-        x = al[1] === 'c' ? -w / 2 : al[1] === 'r' ? -w : 0;
+        x = al[1] === 'c' ? -w / 2 + inkShift(s, h, wf) : al[1] === 'r' ? -w : 0;
       return { s, w, h, wf, rot: e.rot || 0, p: add(e.p, mVec(R, [x, y0 - i * step])) };
     });
   }
@@ -352,7 +382,7 @@
     Текст: [7, 0.25],
     Штриховка: [8, 0.18],
     Шины: [1, 1.2, , 1],
-    Провода: [3, 0.4, , 1],
+    Провода: [150, 0.4, , 1],
     Аппараты: [7, 0.4],
     Рамка: [7, 0.6],
     Таблица: [7, 0.25],
@@ -1597,20 +1627,22 @@
       .map((v) => +v.toFixed(3))
       .join(',');
   function descr(d, e) {
+    const M = d.s.set.m || 1,
+      P3 = (p) => P2([p[0] * M, p[1] * M]);
     const g = {
-      line: () => `${P2(e.a)} → ${P2(e.b)}`,
+      line: () => `${P3(e.a)} → ${P3(e.b)}`,
       pline: () =>
-        `${e.p.length} вершин ${e.closed ? 'замкнута ' : ''}${e.p.slice(0, 8).map(P2).join(' ')}${e.p.length > 8 ? ' …' : ''}`,
-      circle: () => `центр ${P2(e.c)} R${fnum(e.r)}`,
-      arc: () => `центр ${P2(e.c)} R${fnum(e.r)} ${fnum(e.a0)}°..${fnum(e.a1)}°`,
-      ellipse: () => `центр ${P2(e.c)} ${fnum(e.rx)}×${fnum(e.ry)}`,
-      text: () => `${P2(e.p)} h=${fnum(e.h)} «${e.s.replace(/\n/g, ' / ')}»`,
+        `${e.p.length} вершин ${e.closed ? 'замкнута ' : ''}${e.p.slice(0, 8).map(P3).join(' ')}${e.p.length > 8 ? ' …' : ''}`,
+      circle: () => `центр ${P3(e.c)} R${fnum(e.r * M)}`,
+      arc: () => `центр ${P3(e.c)} R${fnum(e.r * M)} ${fnum(e.a0)}°..${fnum(e.a1)}°`,
+      ellipse: () => `центр ${P3(e.c)} ${fnum(e.rx * M)}×${fnum(e.ry * M)}`,
+      text: () => `${P3(e.p)} h=${fnum(e.h)} «${e.s.replace(/\n/g, ' / ')}»`,
       hatch: () => `${e.pat} контуров ${e.loops.length}`,
       dim: () => `${dimGeom(e).t.s}`,
       insert: () =>
-        `${e.b} ${P2(e.p)}${e.rot ? ' поворот ' + fnum(e.rot) : ''}${e.at && e.at.ОБОЗН ? ' «' + e.at.ОБОЗН + '»' : ''}`,
-      leader: () => `${P2(e.p[0])} «${e.s}»`,
-      point: () => P2(e.p),
+        `${e.b} ${P3(e.p)}${e.rot ? ' поворот ' + fnum(e.rot) : ''}${e.at && e.at.ОБОЗН ? ' «' + e.at.ОБОЗН + '»' : ''}`,
+      leader: () => `${P3(e.p[0])} «${e.s}»`,
+      point: () => P3(e.p),
     }[e.t]();
     return `#${e.id} ${TN[e.t]} [${e.layer}] ${g}`;
   }
@@ -1760,13 +1792,16 @@
   }
   /* выполнить готовый кусок языка изнутри команды */
   AC.sub = (ctx, src) => {
-    const n = ctx.n;
+    const n = ctx.n,
+      m = ctx.doc.s.set.m;
+    if (m) ctx.doc.s.set = { ...ctx.doc.s.set, m: 1 };
     try {
       return execBlock(ctx, parseBlock(logical(src)), new Scope(ctx.doc.scope));
     } catch (x) {
       if (x instanceof Err) x.line = n;
       throw x;
     } finally {
+      if (m) ctx.doc.s.set = { ...ctx.doc.s.set, m };
       ctx.n = n;
     }
   };
@@ -1781,7 +1816,7 @@
         b = n;
       }
     }
-    return b ? `. Может, ${b}?` : '';
+    return b ? `. Может, ${b}` : '';
   }
   function lev(a, b) {
     if (Math.abs(a.length - b.length) > 2) return 9;
@@ -1797,6 +1832,12 @@
     const p = asPt(ctx, t, sc);
     return p || evalExpr(t, sc);
   }
+  /* Точка так, как её написал человек. При SET m=100 это настоящие мм, а чертёж хранит мм листа */
+  const mOf = (d) => d.s.set.m || 1,
+    small = (d, p) => (mOf(d) === 1 ? p : rp(mul(p, 1 / mOf(d)))),
+    big = (d, p) => (mOf(d) === 1 ? p : rp(mul(p, mOf(d))));
+  AC.mOf = mOf;
+  AC.big = big;
   function asPt(ctx, t, sc) {
     if (/^["'#]/.test(t)) return null;
     const rel = t[0] === '@',
@@ -1825,7 +1866,7 @@
         return null;
       }
     } else return null;
-    return rp(rel ? add(ctx.last, p) : p);
+    return rp(rel ? add(big(ctx.doc, ctx.last), p) : p);
   }
   const SELW = { ALL: 1, ВСЕ: 1, ВСЁ: 1, LAST: 2, ПОСЛ: 2 },
     SELP = /^(LAYER|СЛОЙ|TYPE|ТИП|WIN|ОКНО|CROSS|СЕК|BLOCK|БЛОК):(.+)$/i;
@@ -1872,8 +1913,7 @@
       const p = asPt(this.ctx, this.peek, this.sc);
       if (!p) this.need(`ожидалась ${what}, а тут «${this.peek}»`);
       this.i++;
-      this.ctx.last = p;
-      return p;
+      return (this.ctx.last = small(this.ctx.doc, p));
     }
     pts() {
       const o = [];
@@ -1929,6 +1969,14 @@
       const v = this.key(k);
       return v === undefined ? d : evalExpr(v, this.sc);
     }
+    /* длина в настоящих размерах: параметр или следующее число */
+    len(k, d) {
+      const v = this.kn(k, d);
+      return v === undefined ? v : v / mOf(this.ctx.doc);
+    }
+    lnum(what, d) {
+      return this.num(what, d) / mOf(this.ctx.doc);
+    }
     kn(k, d) {
       const v = this.ev(k, d);
       if (v !== undefined && typeof v !== 'number') this.need(`${[].concat(k)[0]}= должно быть числом`);
@@ -1952,7 +2000,8 @@
     kp(k, d) {
       const v = this.key(k);
       if (v === undefined) return d;
-      return asPt(this.ctx, v, this.sc) || this.need(`${[].concat(k)[0]}= должно быть точкой x,y`);
+      const p = asPt(this.ctx, v, this.sc) || this.need(`${[].concat(k)[0]}= должно быть точкой x,y`);
+      return small(this.ctx.doc, p);
     }
     isSel() {
       if (!this.more) return false;
@@ -2002,7 +2051,7 @@
         if (k === 'BLOCK' || k === 'БЛОК') return E.filter((e) => e.b === v).map((e) => e.id);
         if (k === 'TYPE' || k === 'ТИП')
           return E.filter((e) => e.t === v.toLowerCase() || TN[e.t] === v.toLowerCase()).map((e) => e.id);
-        const n = splitTop(v, ',').map((x) => evalExpr(x, this.sc));
+        const n = splitTop(v, ',').map((x) => evalExpr(x, this.sc) / mOf(d));
         if (n.length !== 4) fail(`${k}: нужно x1,y1,x2,y2`);
         return d.inBox(
           [Math.min(n[0], n[2]), Math.min(n[1], n[3]), Math.max(n[0], n[2]), Math.max(n[1], n[3])],
@@ -2103,6 +2152,7 @@
     glyphLoops,
     textW,
     textLines,
+    inkShift,
     lineBox,
     wrapText,
     fitText,

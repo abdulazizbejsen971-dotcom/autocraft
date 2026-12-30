@@ -506,7 +506,13 @@
       PHANTOM: 'Штрихпунктирная с двумя точками',
       DOT: 'Точечная',
     };
+  const shiftC = (p, s, e, k) => {
+    const x = k * AC.inkShift(s, e.h, e.wf || 1),
+      a = ((e.rot || 0) * Math.PI) / 180;
+    return [p[0] + x * Math.cos(a), p[1] + x * Math.sin(a)];
+  };
   AC.toDXF = function (d) {
+    d = AC.real(d); // при масштабе m=100 в AutoCAD уходят настоящие размеры
     const o = [];
     let hn = 0x100;
     const H = () => (hn++).toString(16).toUpperCase(),
@@ -558,7 +564,8 @@
       if (e.wf && e.wf !== 1) w(41, e.wf);
       w(51, 15, 7, 'GOST');
       if (ha) w(72, ha);
-      if (ha || va) pt(e.p, 11);
+      // AutoCAD ставит по центру букву до наклона, поэтому точку сдвигаем заранее
+      if (ha || va) pt(ha === 1 ? shiftC(e.p, s, e, 1) : e.p, 11);
       return va;
     };
     function ent(e, own) {
@@ -850,6 +857,14 @@
       S.sheet ? S.sheet.H : 297,
       9,
       '$LTSCALE',
+      40,
+      d.ltscale || 1,
+      9,
+      '$USERR1',
+      40,
+      d.ltscale || 0,
+      9,
+      '$USERR2',
       40,
       1,
       9,
@@ -1619,12 +1634,13 @@
       AC.spec(U(t))
         .replace(/\^ /g, '^')
         .replace(/%%[uUoO]/g, '');
+    const own = /\$USERR2\s+40\s+1(\.0*)?\s/.test(s.slice(0, 20000));
     const textE = (r, vc) => {
       const ha = V(r, 72, 0),
         va = V(r, vc, 0),
         al = { 0: 'b', 1: 'b', 2: 'm', 3: 't' }[va] + ({ 0: 'l', 1: 'c', 2: 'r', 4: 'c' }[ha] || 'l'),
         j = ha || va;
-      return {
+      const e = {
         ...base(r),
         t: 'text',
         s: dec(X(r, 1, '')),
@@ -1634,6 +1650,8 @@
         al: ha === 4 ? 'mc' : j ? al : 'bl',
         ...(V(r, 41, 1) !== 1 ? { wf: V(r, 41, 1) } : {}),
       };
+      if (own && ha === 1) e.p = shiftC(e.p, e.s, e, -1);
+      return e;
     };
     const flip = (r) => V(r, 230, 1) < 0;
     const mx = (r, e) => (flip(r) ? xform(e, [-1, 0, 0, 1, 0, 0]) : e);
@@ -2049,7 +2067,8 @@
     AC.noCycles(d.s.blocks);
     for (const e of E) d.put(e);
     d.skipped = skip;
-    return d;
+    const ms = /\$USERR1\s+40\s+([\d.]+)/.exec(s.slice(0, 20000));
+    return ms && +ms[1] > 0 ? AC.paper(d, +ms[1]) : d;
   };
   if (typeof module === 'object' && module.exports) {
     const z = require('zlib');

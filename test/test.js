@@ -686,7 +686,15 @@ T('3000 случайных команд', () => {
 });
 T('щит: автомат, кабель, потери и ток КЗ', () => {
   const E = AC.elec,
-    R = E.calc({ name: 'Щ', ph: 1, len: 10, ks: 1, ik1: 1000, ik3: 3, loads: [{ name: 'Плита', type: 'плита', p: 7, len: 12 }] }),
+    R = E.calc({
+      name: 'Щ',
+      ph: 1,
+      len: 10,
+      ks: 1,
+      ik1: 1000,
+      ik3: 3,
+      loads: [{ name: 'Плита', type: 'плита', p: 7, len: 12 }],
+    }),
     x = R.loads[0];
   eq(Math.round(x.i * 100) / 100, 31.82); // 7000 / 220
   eq([x.in, x.s, x.rcd], [40, 6, 1]); // 31,82 · 1,1 = 35 А, 6 мм² держит 42 А
@@ -716,7 +724,8 @@ T('щит: невыполнимое даёт понятную ошибку', () 
   has(c([{ name: 'Р', p: 2, len: 9 }], { ik3: 15 }), 'больше 10 кА');
 });
 T('щит: схема и спецификация чистые, откат полный', () => {
-  const src = 'PANEL "Щ" len=10 ks=1 ik1=1000 ik3=3\nLOAD "Свет {{x} \'а\'" type=свет p=0.4 len=20\nLOAD "Насос" type=насос p=1.5 len=20 ph=3\n';
+  const src =
+    'PANEL "Щ" len=10 ks=1 ik1=1000 ik3=3\nLOAD "Свет {{x} \'а\'" type=свет p=0.4 len=20\nLOAD "Насос" type=насос p=1.5 len=20 ph=3\n';
   for (const w of ['scheme', 'spec']) eq(D(src + 'PANELDRAW what=' + w).check().length, 0);
   const d = new AC.Doc();
   d.run('PANEL "Щ" len=10');
@@ -731,7 +740,10 @@ T('щит: ссылка в PST несёт ту же спецификацию', (
     d = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
   eq(base, 'https://abdulazizbejsen971-dotcom.github.io/pst/');
   eq(/^[\w-]+$/.test(h), true);
-  eq(d.rows.filter((r) => r.length === 3), R.spec.map((x) => [x.name, x.unit, x.qty]));
+  eq(
+    d.rows.filter((r) => r.length === 3),
+    R.spec.map((x) => [x.name, x.unit, x.qty]),
+  );
   eq(d.rows.filter((r) => r.length === 1).length, 3);
 });
 T('большой чертёж быстро', () => {
@@ -739,6 +751,84 @@ T('большой чертёж быстро', () => {
     d = D('FOR i = 0 TO 99\nFOR j = 0 TO 99\nLINE i*5,j*5 i*5+3,j*5+2\nEND\nEND');
   if (Date.now() - t > 3000) throw Error('медленно ' + (Date.now() - t));
   eq(d.ents.length, 10000);
+});
+const NW = 'NEW\nSET m=100 dh=2.5 tick=1\n';
+const mk = (c) => {
+  const d = new AC.Doc(),
+    r = d.run(c);
+  if (!r.ok) throw Error(r.error);
+  return d;
+};
+const geo = (d) => d.ents.map((e) => ({ ...e, id: 0 }));
+T('m=100: настоящие мм дают то же, что мм листа', () => {
+  const a = mk(
+    NW +
+      'WALL 0,0 6000,0 6000,4000 0,4000 C t=200\nDOOR 3000,0 w=900\nCIRCLE 1000,1000 300\nOFFSET LAST 100 out'.replace(
+        '\nOFFSET LAST 100 out',
+        '',
+      ),
+  );
+  const b = mk('NEW\nSET lf=100 dh=2.5 tick=1\nWALL 0,0 60,0 60,40 0,40 C t=2\nDOOR 30,0 w=9\nCIRCLE 10,10 3');
+  eq(geo(a), geo(b));
+});
+T('SET m туда и обратно ничего не портит', () => {
+  const d = mk(NW + 'WALL 0,0 6000,0 6000,4000 0,4000 C t=200\nLINE 100,100 777,900'),
+    w = JSON.stringify(geo(d));
+  d.run('SET m=50');
+  d.run('SET m=100');
+  eq(JSON.stringify(geo(d)), w);
+});
+T('смена масштаба: провод держится за светильник, щит за стену', () => {
+  const d = mk(
+    NW +
+      'WALL 0,0 6000,0 6000,4000 0,4000 C t=200\nINSERT LAMP 3000,2000\nINSERT PANEL 5650,2000 rot=90\nPLINE 5650,2000 3000,2000 layer=Провода\nSET m=25',
+  );
+  eq(
+    d.check().filter((x) => /висит/.test(x.msg)),
+    [],
+  );
+  near(d.ents.find((e) => e.b === 'PANEL').p[0] + 2.5, 236);
+});
+T('площадь комнаты не зависит от двери и светильника', () => {
+  const d = mk(
+    NW + 'WALL 0,0 5000,0 5000,4000 0,4000 C t=200\nDOOR 2500,0 w=900\nWINDOW 2500,4000 w=1500\nINSERT LAMP 2500,2000',
+  );
+  eq(d.preview('AREA AT 1000,1000').log, ['Площадь 18240000 (18,24 м²)']);
+});
+T('надпись по центру: видимая часть буквы стоит посередине круга', () => {
+  const d = mk('NEW\nTEXT 0,0 "7" h=3 al=mc'),
+    l = AC.textLines(d.ents[0])[0];
+  let a = 1e9,
+    b = -1e9;
+  for (const c of AC.glyphLoops('7')) for (const q of c) ((a = Math.min(a, q[0])), (b = Math.max(b, q[0])));
+  near(l.p[0] + ((a + b) / 2 / AC.FONT.cap) * 3, 0, 1e-3);
+});
+T('DXF: надпись по центру не уползает при повторном сохранении', () => {
+  let d = mk(NW + 'TEXT 500,500 "23,4 м²" h=3 al=mc\nTEXT 900,500 "7" h=3 al=bc rot=90');
+  const w = d.ents.map((e) => e.p);
+  for (let i = 0; i < 3; i++) d = AC.fromDXF(Buffer.from(AC.toDXF(d)));
+  d.ents.forEach((e, i) => near(e.p, w[i], 2e-3));
+});
+T('DXF в настоящих мм: масштаб возвращается', () => {
+  const d = AC.fromDXF(Buffer.from(AC.toDXF(mk(NW + 'WALL 0,0 6000,0 t=200'))));
+  eq(d.s.set.m, 100);
+});
+T('все блоки электрики ставятся', () => {
+  for (const n of [
+    'SOCKET',
+    'SOCKET2',
+    'SOCKET44',
+    'SWITCH',
+    'SWITCH2',
+    'SWITCH3',
+    'SWITCH44',
+    'SWITCHP',
+    'LAMP',
+    'LAMPL',
+    'PANEL',
+    'JBOX',
+  ])
+    eq(mk(NW + 'INSERT ' + n + ' 0,0').ents.length, 1, n);
 });
 console.log(`Тестов прошло ${ok}, упало ${bad}`);
 process.exit(bad ? 1 : 0);

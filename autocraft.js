@@ -95,7 +95,10 @@ else
       const ls = fs.readFileSync(f, 'utf8').split(/\r?\n/),
         dr = ls.find((l) => /^\s*(PANELDRAW|ЩИТСХЕМА)(\s|$)/iu.test(l)) || 'PANELDRAW',
         src = ls.filter((l) => !/^\s*(PANELDRAW|ЩИТСХЕМА|CHECK)(\s|$)/iu.test(l)).join('\n');
-      for (const [what, nm] of [['scheme', 'схема'], ['spec', 'спецификация']]) {
+      for (const [what, nm] of [
+        ['scheme', 'схема'],
+        ['spec', 'спецификация'],
+      ]) {
         const d = new AC.Doc(),
           r = d.run(`${src}\n${dr.replace(/\s+what=\S+/i, '')} what=${what}`);
         if (!r.ok) throw new AC.Err(`строка ${r.line}: ${r.error}`);

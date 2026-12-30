@@ -3,123 +3,146 @@
 <head>
 <meta charset="utf-8">
 <title>AutoCraft</title>
-<meta name="claude:search" content="AutoCraft, чертёжная программа в браузере, похожая на AutoCAD. Человек чертит мышью, пальцем или командами, ставит размеры, штриховку, блоки по электрике, рамку и штамп по ГОСТ, открывает и сохраняет DXF и PDF. Нейронка чертит теми же командами. На экране белый лист на миллиметровке, тёмно-зелёная шапка, командная строка снизу.">
+<meta name="claude:search" content="AutoCraft, чертёжная программа в браузере, похожая на AutoCAD. Человек чертит мышью, пальцем или командами в настоящих миллиметрах: стены, двери, размеры, блоки электрики, рамка и штамп по ГОСТ, файлы DXF и PDF. Команды от нейронки вставляются прямо в командную строку. Тёмное поле, лента с вкладками сверху, командная строка снизу.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bar:light-dark(#0e3b3c,#0a2425);--barink:#f1f7f5;--bg:light-dark(#ffffff,#122021);--desk:light-dark(#e9ece6,#0b1516);--paper:light-dark(#ffffff,#13201f);--ink:light-dark(#10201f,#e6efed);--dim:light-dark(#556664,#94a8a5);--line:light-dark(#d3dad6,#26393a);--soft:light-dark(#f0f4f1,#1a2b2c);--acc:light-dark(#d9480f,#ff8a4c);--grid:light-dark(#f2b48e,#3d4f45);--ok:light-dark(#1c7a4a,#6fd39d);--bad:light-dark(#b3261e,#ff8f86)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:dark;--bar:#262a31;--bar2:#2f343c;--barink:#e6e9ee;--bg:#2a2e35;--desk:#171a1e;--paper:#1f2329;--ink:#e6e9ee;--dim:#a3abb7;--line:#414853;--soft:#363c46;--acc:#5aa2ff;--on:#0c1420;--grid:#8792a3;--snap:#ffb52e;--ok:#7fc4ff;--bad:#ff8f86}
+:root[data-ui=light]{color-scheme:light;--bar:#e9ebef;--bar2:#f7f8fa;--barink:#1d222a;--bg:#ffffff;--desk:#d9dce1;--paper:#ffffff;--ink:#1d222a;--dim:#5b6572;--line:#cfd4db;--soft:#eef0f3;--acc:#1f66d1;--on:#ffffff;--grid:#8a94a3;--snap:#c46a00;--ok:#1f66d1;--bad:#b3261e}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--ink);font:15px/1.4 "Golos Text",system-ui,sans-serif;overflow:hidden}
+body{margin:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-columns:minmax(0,1fr);background:var(--bg);color:var(--ink);font:15px/1.4 "Golos Text",system-ui,sans-serif;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
-button{cursor:pointer;border:0;background:none;border-radius:7px}
+button{cursor:pointer;border:0;background:none;border-radius:5px}
 :focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 [hidden]{display:none!important}
-svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+select{background:var(--soft);border:1px solid var(--line);border-radius:5px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <style>
-.top{display:flex;align-items:center;gap:4px;background:var(--bar);color:var(--barink);padding:6px 10px;min-height:52px;--claude-color:var(--barink)}
-.top h1{font-size:19px;font-weight:700;margin:0 10px 0 4px;letter-spacing:-.01em}
-.top button{display:flex;align-items:center;gap:7px;min-height:40px;padding:0 11px;color:var(--barink)}
-.top button:hover{background:#ffffff1f}.top button:disabled{opacity:.38}
-.top .sp{flex:1}.top .ai{background:var(--acc);color:light-dark(#fff,#1b0d04);font-weight:600}.top .ai:hover{background:var(--acc);filter:brightness(1.08)}
-.menu{position:fixed;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 34px #0005;padding:6px;width:min(330px,94vw);max-height:80vh;overflow:auto}
+.top{display:flex;align-items:center;gap:2px;background:var(--bar);color:var(--barink);padding:4px 8px;min-height:46px;--claude-color:var(--barink)}
+.top h1{font-size:16px;font-weight:700;margin:0 8px 0 4px}
+.top button{display:flex;align-items:center;gap:6px;min-height:36px;padding:0 9px;color:var(--barink);font-size:14.5px;white-space:nowrap}
+.top button:hover{background:var(--soft)}.top button:disabled{opacity:.35}
+.top .sp{flex:1}.top .ai{border:1px solid var(--acc);color:var(--acc);font-weight:600}
+#rtabs{display:flex;align-self:stretch;margin:0 0 -4px 10px;overflow-x:auto;scrollbar-width:none}#rtabs button{flex:none;border-radius:5px 5px 0 0;min-height:42px;padding:0 13px;color:var(--dim)}#rtabs button[aria-selected=true]{background:var(--bar2);color:var(--barink);font-weight:600}
+.menu{position:fixed;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 34px #0007;padding:6px;width:min(330px,94vw);max-height:80vh;overflow:auto}
 .menu button{display:block;width:100%;text-align:left;padding:9px 11px;min-height:42px}.menu button:hover{background:var(--soft)}
 .menu small{display:block;color:var(--dim);font-size:13px}.menu hr{border:0;border-top:1px solid var(--line);margin:6px 4px}
+.menu label{display:flex;gap:10px;align-items:center;padding:0 11px;min-height:40px;cursor:pointer}.menu label:hover{background:var(--soft)}.menu input{width:18px;height:18px;accent-color:var(--acc)}
+#rib{background:var(--bar2);border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+#tools{display:none;align-items:stretch;width:max-content;min-width:100%;padding:4px 4px 0}#tools.on{display:flex}
+.gr{display:grid;grid-template-rows:minmax(0,1fr) 18px;padding:0 7px;border-right:1px solid var(--line)}.gr>small{font-size:12px;line-height:17px;color:var(--dim);text-align:center}
+.gr>div{display:grid;grid-template-rows:repeat(3,28px);grid-auto-flow:column;gap:0 2px;align-content:start}
+.gr button{display:flex;align-items:center;gap:6px;padding:0 7px;font-size:13.5px;text-align:left;white-space:nowrap}.gr button svg.i{width:18px;height:18px}
+.gr button:hover{background:var(--soft)}.gr button[aria-pressed=true]{background:var(--acc);color:var(--on)}
+.gr button.big{grid-row:1/4;flex:none;flex-direction:column;justify-content:center;gap:5px;width:74px;padding:0 3px;text-align:center;white-space:normal;line-height:1.15;font-size:13px}.gr button.big svg.i{width:28px;height:28px;stroke-width:1.4}
+.gr button.blk{grid-row:1/4;flex-direction:column;justify-content:center;gap:3px;width:78px;padding:0 2px;text-align:center;white-space:normal;line-height:1.1;font-size:12.5px}.gr button.blk svg{width:44px;height:42px}
+.gr select{height:28px;font-size:13.5px;padding:0 5px;width:190px}
 </style>
 <claude-header class="top">
   <h1>AutoCraft</h1>
   <button id="bFile"><svg class="i"><path d="M4 5h6l2 2h8v12H4z"/></svg><span>Файл</span></button>
-  <button id="bSheet"><svg class="i"><path d="M3 4h18v16H3zM12 15h9M12 15v5"/></svg><span>Штамп</span></button>
   <button id="bUndo" aria-label="Отменить" title="Отменить (Ctrl+Z)"><svg class="i"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"/></svg></button>
   <button id="bRedo" aria-label="Вернуть" title="Вернуть (Ctrl+Y)"><svg class="i"><path d="m15 7 5 5-5 5M20 12H10a6 6 0 0 0-6 6"/></svg></button>
   <button id="bFit" aria-label="Показать всё" title="Показать всё"><svg class="i"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <div id="rtabs" role="tablist" aria-label="Лента"></div>
   <span class="sp"></span>
-  <button id="bPanel" aria-label="Панель" title="Панель"><svg class="i"><path d="M3 5h18v14H3zM15 5v14"/></svg></button>
   <button id="bAI" class="ai"><svg class="i"><path d="M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3M19 14v4M17 16h4"/></svg><span>Нейронка</span></button>
+  <button id="bPanel" aria-label="Панель справа" title="Панель справа"><svg class="i"><path d="M3 5h18v14H3zM15 5v14"/></svg></button>
 </claude-header>
+<nav id="rib" aria-label="Инструменты"></nav>
 <div class="menu" id="mFile" hidden></div>
 
 <style>
-main{display:grid;grid-template-columns:166px minmax(0,1fr) 340px;min-height:0}
-main.nop{grid-template-columns:166px minmax(0,1fr) 0}main.nop #side{display:none}
-#tools{overflow-y:auto;border-right:1px solid var(--line);padding:6px;scrollbar-width:thin}
-#tools h2{font-size:13px;font-weight:600;color:var(--dim);margin:10px 8px 3px}
-#tools button{display:flex;align-items:center;gap:8px;width:100%;min-height:33px;padding:3px 8px;font-size:14px;text-align:left}
-#tools button:hover{background:var(--soft)}#tools button[aria-pressed=true]{background:var(--acc);color:light-dark(#fff,#1b0d04)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 316px;min-height:0}
+main.nop{grid-template-columns:minmax(0,1fr) 0}main.nop #side{display:none}
 #stage{position:relative;overflow:hidden;background:var(--desk);touch-action:none}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}#ov{cursor:none}#stage.pan #ov{cursor:grabbing}
-.pill{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:5px 6px 5px 12px;box-shadow:0 3px 14px #0002;font-size:14px}
-.pill b{font-weight:600}.pill button{min-height:36px;padding:0 12px;background:var(--soft)}.pill button.go{background:var(--acc);color:light-dark(#fff,#1b0d04);font-weight:600}
-.stat{position:absolute;left:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px}
-.stat>*{background:var(--bg);border:1px solid var(--line);border-radius:7px;min-height:32px;padding:0 9px;display:flex;align-items:center}
-.stat button[aria-pressed=true]{background:var(--bar);color:var(--barink);border-color:var(--bar)}
-#xy{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;min-width:128px}
-.stat select{border:0;background:none;font-size:13px;min-height:30px}
-#toast{position:absolute;left:50%;top:62px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 15px;border-radius:9px;font-size:14px;max-width:88%;z-index:5}
+.pill{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);display:flex;flex-wrap:wrap;align-items:center;gap:7px;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 6px 5px 12px;box-shadow:0 3px 14px #0005;font-size:14.5px;z-index:3}
+.pill b{font-weight:600}.pill button{min-height:34px;padding:0 11px;background:var(--soft)}.pill button.go,.pill button[aria-pressed=true]{background:var(--acc);color:var(--on);font-weight:600}
+.pill label{display:flex;align-items:center;gap:6px;color:var(--dim)}.pill input,.pill select{height:34px;border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:5px;padding:0 8px;font-size:15px}.pill input{width:84px}.pill input.w{width:min(260px,60vw)}
+#dyn{position:absolute;z-index:4;display:flex;gap:5px;align-items:end;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px 5px;box-shadow:0 3px 14px #0006;pointer-events:none}
+#dyn label{display:grid;font-size:12px;line-height:1.2;color:var(--dim)}#dyn input{width:74px;height:26px;border:1px solid var(--line);border-radius:4px;background:var(--soft);color:var(--ink);padding:0 6px;font:14px "JetBrains Mono",monospace}#dyn input.lk{border-color:var(--snap);color:var(--snap);font-weight:600}
+#dyn button{min-height:38px;padding:0 13px;background:var(--acc);color:var(--on);font-weight:600}
+#dyn.dock{left:10px;right:10px;bottom:10px;top:auto!important;width:max-content;max-width:calc(100% - 20px);pointer-events:auto}#dyn.dock input{width:92px;height:38px;font-size:16px}
+#toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 15px;border-radius:7px;font-size:14.5px;max-width:88%;z-index:5}
+#hello{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(430px,calc(100% - 32px));background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:18px 20px;z-index:2}
+#hello h2{font-size:19px;margin:0 0 8px}#hello p{margin:0 0 10px;color:var(--dim)}#hello ol{margin:0 0 14px;padding-left:20px}#hello li{margin:4px 0}
 </style>
 <main id="main">
-  <nav id="tools" aria-label="Инструменты"></nav>
   <section id="stage" aria-label="Чертёж">
     <canvas id="cv"></canvas><canvas id="ov"></canvas>
     <div class="pill" id="pill" hidden></div>
-    <div class="stat"><span id="xy">0; 0</span><button id="tGrid" aria-pressed="true">Сетка</button><button id="tSnap" aria-pressed="true">Привязка</button><button id="tOrtho" aria-pressed="false">Орто</button><button id="tLw" aria-pressed="true">Толщина</button><label>Шаг <select id="step"><option value="0">нет</option><option>0.1</option><option>0.5</option><option selected>1</option><option>2.5</option><option>5</option><option>10</option></select></label></div>
+    <div id="dyn" hidden><label id="dLl"><span>Длина, мм</span><input id="dL" inputmode="decimal" autocomplete="off"></label><label id="dAl"><span>Угол, °</span><input id="dA" inputmode="decimal" autocomplete="off"></label><button id="dGo" type="button" hidden>Поставить</button></div>
+    <div id="hello" hidden><h2>Пустой чертёж, всё в миллиметрах</h2><ol><li>Нажми «Стена» и ткни первую точку.</li><li>Поведи мышь и набери длину, например 6000. Tab переходит к углу. Enter ставит точку.</li><li>Esc или правая кнопка заканчивает.</li></ol><div class="row"><button class="btn go" id="hWall">Стена</button><button class="btn" id="hOpen">Открыть DXF</button><button class="btn" id="hEx">Пример цеха</button></div></div>
     <div id="toast" role="status" hidden></div>
   </section>
 <style>
 #side{border-left:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg);min-height:0}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line);scrollbar-width:none}
-.tabs button{flex:none;padding:0 11px;min-height:37px;font-size:14px;border-radius:0;border-bottom:3px solid transparent;color:var(--dim)}
-.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--acc);font-weight:600}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line);background:var(--bar)}
+.tabs button{padding:0 6px;min-height:34px;font-size:14px;border-radius:0;color:var(--dim)}
+.tabs button[aria-selected=true]{color:var(--ink);background:var(--bg);font-weight:600}
 .pane{overflow:auto;padding:12px;display:flex;flex-direction:column;gap:9px;min-height:0;height:100%}
 .pane p{margin:0;color:var(--dim);font-size:14px}.pane h3{margin:6px 0 0;font-size:15px}
 .f{display:grid;grid-template-columns:108px minmax(0,1fr);align-items:center;gap:8px;font-size:14px}
-.f input,.f select,.f textarea,.inp{width:100%;border:1px solid var(--line);background:var(--soft);border-radius:7px;padding:7px 9px;min-height:38px;font-size:16px}
-.btn{background:var(--soft);border:1px solid var(--line);min-height:40px;padding:0 13px;font-size:14px}.btn:hover{border-color:var(--acc)}a.btn{display:inline-flex;border-radius:8px;align-items:center;color:inherit;text-decoration:none}a.btn:not([href]){opacity:.45;pointer-events:none}.btn.go{background:var(--acc);border-color:var(--acc);color:light-dark(#fff,#1b0d04);font-weight:600}
+.f input,.f select,.f textarea,.inp{width:100%;border:1px solid var(--line);background:var(--soft);border-radius:5px;padding:6px 9px;min-height:36px;font-size:15px}
+.btn{background:var(--soft);border:1px solid var(--line);min-height:38px;padding:0 13px;font-size:14.5px}.btn:hover{border-color:var(--acc)}a.btn{display:inline-flex;border-radius:5px;align-items:center;color:inherit;text-decoration:none}a.btn:not([href]){opacity:.45;pointer-events:none}.btn.go{background:var(--acc);border-color:var(--acc);color:var(--on);font-weight:600}
 .row{display:flex;gap:7px;flex-wrap:wrap}
-.lay{display:grid;grid-template-columns:20px minmax(0,1fr) 36px 36px;gap:7px;align-items:center;min-height:38px;padding:0 4px;border-radius:7px}.lay.cur{background:var(--soft);font-weight:600}
-.lay i{width:18px;height:18px;border-radius:4px;border:1px solid var(--line)}.lay button{min-height:36px;text-align:left}.lay .ic{display:grid;place-items:center;color:var(--dim)}.lay .off{opacity:.3}
-.bl{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:6px}
-.bl button{display:grid;justify-items:center;gap:3px;border:1px solid var(--line);padding:7px 3px;font-size:13px;line-height:1.2}.bl button:hover,.bl button[aria-pressed=true]{border-color:var(--acc)}.bl svg{height:52px;width:62px}
-.iss{border:1px solid var(--line);border-left:0;border-right:0;border-top:0;border-radius:0;text-align:left;padding:8px 4px;font-size:14px;width:100%}.iss b{display:block}.iss.err b{color:var(--bad)}.iss.warn b{color:var(--acc)}
-#xSide{display:none;position:absolute;right:0;top:0;width:48px;height:44px;place-items:center;background:var(--bg);border-left:1px solid var(--line);border-radius:0;z-index:2}
+.lay{display:grid;grid-template-columns:20px minmax(0,1fr) 34px 34px;gap:7px;align-items:center;min-height:34px;padding:0 4px;border-radius:5px}.lay.cur{background:var(--soft);font-weight:600}
+.lay i{width:16px;height:16px;border-radius:3px;border:1px solid var(--line)}.lay button{min-height:34px;text-align:left}.lay .ic{display:grid;place-items:center;color:var(--dim)}.lay .off{opacity:.3}
+.bl{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px}
+.bl button{display:grid;justify-items:center;align-content:start;gap:3px;border:1px solid var(--line);padding:6px 3px;font-size:13px;line-height:1.15}.bl button:hover,.bl button[aria-pressed=true]{border-color:var(--acc);background:var(--soft)}.bl svg{height:50px;width:60px}
+.iss{border:1px solid var(--line);border-left:0;border-right:0;border-top:0;border-radius:0;text-align:left;padding:8px 4px;font-size:14px;width:100%}.iss b{display:block}.iss.err b{color:var(--bad)}.iss.warn b{color:var(--snap)}
+#xSide{display:none;position:absolute;right:0;top:0;width:48px;height:44px;place-items:center;background:var(--bar);border-left:1px solid var(--line);border-radius:0;z-index:2}
 #code{font:14px/1.5 "JetBrains Mono",monospace;min-height:210px;flex:1;resize:vertical;white-space:pre;overflow:auto}
 #chat{flex:1;overflow:auto;display:flex;flex-direction:column;gap:9px;min-height:90px}
-.m{padding:9px 12px;border-radius:11px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:94%}.m.u{background:var(--bar);color:var(--barink);align-self:flex-end}.m.a{background:var(--soft)}.m.s{color:var(--dim);padding:0 4px;font-size:13px}.m.e{color:var(--bad);background:var(--soft)}
-#ask{resize:none;min-height:74px;font-size:16px}
+.m{padding:9px 12px;border-radius:8px;font-size:14.5px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:94%}.m.u{background:var(--acc);color:var(--on);align-self:flex-end}.m.a{background:var(--soft)}.m.s{color:var(--dim);padding:0 4px;font-size:13px}.m.e{color:var(--bad);background:var(--soft)}
+#ask,#want{resize:vertical;min-height:74px}
+#outs ol{margin:0;padding-left:20px;display:grid;gap:12px}#outs li>*{margin-top:6px}
+#codeOut .bad{color:var(--bad)}
 </style>
   <aside id="side" aria-label="Панель">
     <div class="tabs" role="tablist" id="tabs"></div><button id="xSide" type="button" aria-label="Закрыть панель"><svg class="i"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div style="min-height:0">
-      <div class="pane" id="p-ai"><div id="chat"></div><div class="row" id="ideas"></div><textarea id="ask" class="inp" placeholder="Что начертить? Можно с размерами и расчётом"></textarea><div class="row"><button class="btn go" id="send">Начертить</button><button class="btn" id="photo">Фото эскиза</button><button class="btn" id="look">Проверить глазами</button><button class="btn" id="stop" hidden>Стоп</button></div><label style="font-size:14px;display:flex;gap:7px;align-items:center"><input type="checkbox" id="deep"> Думать дольше, для сложных чертежей</label><button class="btn" id="copyHelp">Скопировать инструкцию для другой нейронки</button><input type="file" id="fPhoto" accept="image/jpeg,image/png,image/webp" hidden></div>
+      <div class="pane" id="p-ai"><div id="outs"><p style="margin-bottom:10px">Чертит любая нейронка: Claude, ChatGPT, DeepSeek. Она пишет команды, AutoCraft их выполняет.</p><ol><li>Напиши, что начертить<textarea id="want" class="inp" placeholder="План комнаты 4×5 м, дверь 900, окно 1500, 3 розетки, размеры"></textarea></li><li>Скопируй задание и вставь его в чат нейронки<br><button class="btn go" id="wCopy" type="button">Скопировать задание</button></li><li>Скопируй её ответ и вставь сюда<br><button class="btn go" id="wPaste" type="button">Вставить ответ</button></li></ol><p style="margin-top:12px">Есть скилл autocraft? Тогда попроси Claude: «дай только команды AutoCraft», и вставь ответ в командную строку.</p><pre id="wOut" style="white-space:pre-wrap;font:13.5px/1.5 inherit;margin:10px 0 0"></pre></div><div id="chat"></div><div class="row" id="ideas"></div><textarea id="ask" class="inp" placeholder="Что начертить? Можно с размерами и расчётом"></textarea><div class="row"><button class="btn go" id="send">Начертить</button><button class="btn" id="photo">Фото эскиза</button><button class="btn" id="look">Проверить глазами</button><button class="btn" id="stop" hidden>Стоп</button></div><label style="font-size:14px;display:flex;gap:7px;align-items:center"><input type="checkbox" id="deep"> Думать дольше, для сложных чертежей</label><input type="file" id="fPhoto" accept="image/jpeg,image/png,image/webp" hidden></div>
       <div class="pane" id="p-prop" hidden></div>
       <div class="pane" id="p-lay" hidden></div>
       <div class="pane" id="p-blk" hidden></div>
       <div class="pane" id="p-chk" hidden></div>
-      <div class="pane" id="p-code" hidden><p>Здесь можно вставить команды от любой нейронки и выполнить их сразу все.</p><textarea id="code" class="inp" spellcheck="false" aria-label="Скрипт"></textarea><div class="row"><button class="btn go" id="runCode">Выполнить</button><button class="btn" id="copyLog">Скопировать историю команд</button><button class="btn" id="showHelp">Справка по командам</button></div><pre id="codeOut" style="margin:0;font:13px/1.5 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere"></pre></div>
+      <div class="pane" id="p-code" hidden><p>Вставь сюда команды от нейронки. Их можно вставить и сразу в командную строку внизу.</p><textarea id="code" class="inp" spellcheck="false" aria-label="Скрипт"></textarea><div class="row"><button class="btn go" id="runCode">Выполнить</button><button class="btn" id="copyLog">Скопировать историю команд</button><button class="btn" id="showHelp">Справка по командам</button></div><pre id="codeOut" style="margin:0;font:13px/1.5 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere"></pre></div>
     </div>
   </aside>
 </main>
 <style>
-#cmdbar{background:var(--bar);color:var(--barink);padding:6px 10px 8px;font-family:"JetBrains Mono",monospace;font-size:14px}
-#log{height:40px;line-height:20px;overflow:auto;color:#b9cfca;white-space:pre-wrap;font-size:13px}#log .e{color:#ffb4a8}
+#cmdbar{background:var(--bar);color:var(--barink);padding:4px 10px 5px;font-family:"JetBrains Mono",monospace;font-size:14px;border-top:1px solid var(--line)}
+#log{height:38px;line-height:19px;overflow:auto;color:var(--dim);white-space:pre-wrap;font-size:13px}#log .e{color:var(--bad)}
 #cmdbar form{display:flex;align-items:center;gap:8px;margin-top:3px}
-#cmd{flex:1;background:#ffffff17;border:1px solid #ffffff2b;border-radius:7px;color:var(--barink);min-height:38px;padding:0 11px;font-size:16px}#cmd::placeholder{color:#9db6b1}
-#cmdbar button{color:var(--barink);background:#ffffff1f;min-height:38px;padding:0 14px;font-family:"Golos Text",sans-serif}
-dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:18px;width:min(620px,94vw);max-height:90vh;overflow:auto}dialog::backdrop{background:#0008}dialog h2{margin:0 0 12px;font-size:21px}
+#prompt{color:var(--acc);white-space:nowrap;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+#cmd{flex:1;background:var(--paper);border:1px solid var(--line);border-radius:5px;color:var(--ink);min-height:34px;padding:0 10px;font-size:15px}#cmd::placeholder{color:var(--dim)}
+#cmdbar button{color:var(--barink);background:var(--soft);min-height:34px;padding:0 14px;font-family:"Golos Text",sans-serif}
+.stat{display:flex;gap:2px;align-items:center;background:var(--bar2);border-top:1px solid var(--line);padding:3px 8px;font-size:13.5px;overflow-x:auto;scrollbar-width:none}
+.stat>*{flex:none;min-height:28px;display:flex;align-items:center;white-space:nowrap}.stat button{padding:0 9px;color:var(--dim)}.stat button:hover{background:var(--soft)}
+.stat button[aria-pressed=true]{color:var(--acc);font-weight:600;background:var(--soft)}
+.stat .c{gap:0}.stat .c button+button{padding:0 6px;margin-left:1px}
+#xy{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;min-width:148px;color:var(--ink)}
+.stat label{gap:6px;color:var(--dim);padding:0 6px}.stat select{font-size:13.5px;height:26px;padding:0 4px;color:var(--ink)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:18px;width:min(620px,94vw);max-height:90vh;overflow:auto}dialog::backdrop{background:#0009}dialog h2{margin:0 0 12px;font-size:21px}
 dialog .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 14px}dialog pre{white-space:pre-wrap;font:13px/1.55 "JetBrains Mono",monospace;overflow-wrap:anywhere}
-@media(max-width:860px){.top span:not(.sp){display:none}.top h1{font-size:17px;margin-right:4px}.top button{padding:0 9px}
-main,main.nop{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;position:relative}#stage{grid-row:1}
-#tools{grid-row:2;display:flex;overflow-x:auto;overflow-y:hidden;border-right:0;border-top:1px solid var(--line);padding:3px;scrollbar-width:none}#tools h2{display:none}
-#tools button{flex:none;width:auto;min-width:66px;flex-direction:column;gap:1px;min-height:52px;font-size:13px;justify-content:center;text-align:center;padding:3px 7px}
-#side{position:absolute;left:0;right:0;bottom:0;height:min(72%,560px);border-left:0;border-top:3px solid var(--acc);z-index:10;box-shadow:0 -10px 30px #0004}
-.stat label,#tLw{display:none}#xy{min-width:104px}#log{height:20px}.tabs{display:flex;overflow-x:auto;padding-right:52px}.tabs button{min-height:44px}#xSide{display:grid}#cmdbar{padding:4px 8px 7px}}
+@media(max-width:1180px){.top .ai span{display:none}#rtabs button{padding:0 9px}}
+@media(max-width:860px){body{grid-template-rows:auto minmax(0,1fr) auto auto auto}.top{order:0;flex-wrap:wrap;padding-bottom:0}main{order:1}#rib{order:2;border-top:1px solid var(--line)}#cmdbar{order:3;padding:3px 8px 5px}.stat{order:4}
+.top>button span{display:none}.top .sp{order:0}#rtabs{order:9;width:100%;margin:0 -8px;width:calc(100% + 16px);background:var(--bar);border-top:1px solid var(--line)}#rtabs button{min-height:40px;padding:0 14px}
+main,main.nop{grid-template-columns:minmax(0,1fr);position:relative}
+#rib{scrollbar-width:none}.gr{grid-template-rows:minmax(0,1fr);padding:0 3px}.gr>small{display:none}.gr>div{display:flex;gap:1px}
+.gr button,.gr button.big{flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:64px;min-height:54px;padding:2px 6px;font-size:13px;white-space:nowrap}.gr button svg.i,.gr button.big svg.i{width:22px;height:22px}.gr button.blk{min-width:76px}.gr button.blk svg{height:32px}.gr select{width:130px;height:44px;align-self:center}
+#side{position:absolute;left:0;right:0;bottom:0;height:min(78%,600px);border-left:0;border-top:2px solid var(--acc);z-index:10;box-shadow:0 -10px 30px #0006}
+#log{height:19px}.tabs{display:flex;overflow-x:auto;padding-right:52px;scrollbar-width:none}.tabs button{min-height:44px;flex:none;padding:0 12px}#xSide{display:grid}#prompt{display:none}#cmd,.f input,.f select,.inp,.pill input,.pill select{font-size:16px}#xy{min-width:120px}.dsk{display:none!important}}
 </style>
-<footer id="cmdbar"><div id="log" aria-live="polite"></div><form id="cform" autocomplete="off"><label for="cmd" id="prompt" hidden>Команда</label><input id="cmd" placeholder="Команда: отрезок, круг, или LINE 0,0 100,0" autocapitalize="off" autocorrect="off" spellcheck="false" list="cmds"><datalist id="cmds"></datalist><button type="submit">Ввод</button></form></footer>
+<footer id="cmdbar"><div id="log" aria-live="polite"></div><form id="cform" autocomplete="off"><label for="cmd" id="prompt">Команда:</label><input id="cmd" aria-label="Командная строка" autocapitalize="off" autocorrect="off" spellcheck="false" list="cmds"><datalist id="cmds"></datalist><button type="submit">Ввод</button></form></footer>
+<div class="stat" role="toolbar" aria-label="Режимы"><span id="xy">0; 0</span><label title="Во сколько раз чертёж на бумаге меньше настоящего">Масштаб <select id="mscale"></select></label><button id="tGrid" aria-pressed="true" title="F7">Сетка</button><span class="c"><button id="tSnap" aria-pressed="true" title="F3">Привязка</button><button id="mSnap" aria-label="Какие точки ловить">▾</button></span><button id="tOrtho" aria-pressed="false" title="F8. Только по горизонтали и вертикали">Орто</button><span class="c"><button id="tPolar" aria-pressed="true" title="F10. Линия сама встаёт на нужный угол">Углы 15°</button><button id="mPolar" aria-label="Шаг угла">▾</button></span><button id="tDyn" class="dsk" aria-pressed="true" title="F12. Длина и угол рядом с курсором">Ввод у курсора</button><label>Шаг <select id="step"></select></label><button id="tLw" aria-pressed="true" title="Показывать толщину линий">Толщина</button><button id="tBg">Светлый фон</button></div>
 <dialog id="dSheet"><h2>Лист и штамп</h2><form method="dialog" id="fSheet"><div class="g" id="gSheet"></div><div class="row" style="margin-top:14px"><button class="btn go" value="ok">Поставить</button><button class="btn" value="no">Отмена</button></div></form></dialog>
 <style>
 #dPanel{width:min(1080px,96vw)}#dPanel h3{margin:16px 0 8px;font-size:15px}

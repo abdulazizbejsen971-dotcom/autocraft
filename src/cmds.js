@@ -135,8 +135,8 @@
         y0 = Math.min(p[1], q[1]),
         x1 = Math.max(p[0], q[0]),
         y1 = Math.max(p[1], q[1]),
-        r = a.kn('r', 0),
-        c = a.kn('ch', 0),
+        r = a.len('r', 0),
+        c = a.len('ch', 0),
         k = r || c;
       if (x1 - x0 < 1e-9 || y1 - y0 < 1e-9) a.need('у прямоугольника нулевая сторона');
       if (k * 2 > Math.min(x1 - x0, y1 - y0) + 1e-9) a.need('скругление больше половины стороны');
@@ -165,7 +165,7 @@
     'круг',
     function (a) {
       const c = a.pt('центр');
-      let r = a.has('d') ? a.kn('d') / 2 : a.isPt() ? dist(c, a.pt()) : a.num('радиус');
+      let r = a.has('d') ? a.len('d') / 2 : a.isPt() ? dist(c, a.pt()) : a.lnum('радиус');
       if (!(r > 1e-9)) a.need('радиус должен быть больше нуля');
       return [this.add({ ...a.props(), t: 'circle', c, r: rd(r) })];
     },
@@ -177,7 +177,7 @@
     'дуга по трём точкам или от угла a0 до a1 против часовой',
     function (a) {
       if (a.has('c')) {
-        const r = a.kn('r');
+        const r = a.len('r');
         if (!(r > 0)) a.need('нужен r=');
         return [
           this.add({
@@ -203,8 +203,8 @@
     'эллипс',
     function (a) {
       const c = a.pt('центр'),
-        rx = a.num('rx'),
-        ry = a.num('ry');
+        rx = a.lnum('rx'),
+        ry = a.lnum('ry');
       if (!(rx > 0 && ry > 0)) a.need('полуоси больше нуля');
       return [this.add({ ...a.props(), t: 'ellipse', c, rx, ry, rot: a.kn('rot', 0) })];
     },
@@ -217,7 +217,7 @@
     function (a) {
       const c = a.pt('центр'),
         n = Math.round(a.num('число сторон'));
-      let r = a.isPt() ? dist(c, a.pt()) : a.num('радиус');
+      let r = a.isPt() ? dist(c, a.pt()) : a.lnum('радиус');
       if (n < 3 || n > 1024) a.need('сторон от 3 до 1024');
       if (a.kn('out', 0)) r /= Math.cos(Math.PI / n);
       const z = a.kn('rot', 90 - (n % 2 ? 0 : 180 / n)) * D2R;
@@ -366,10 +366,32 @@
     return N;
   }
   /* Поиск замкнутого контура вокруг точки */
-  function trace(d, p) {
+  /* room: ищем помещение. Дверь, окно и ворота считаем ровной стеной, остальные блоки и провода не мешают */
+  function trace(d, p, room) {
     let sg = [];
+    const across = (e) => {
+      const j =
+        /^(ДВЕРЬ|ОКНО|ВОРОТА)/.test(e.b) &&
+        d.s.blocks[e.b].ents.find((q) => q.t === 'line' && near([q.a[0], 0], [q.b[0], 0], 1e-7));
+      if (!j) return;
+      const c = Math.cos((e.rot || 0) * D2R),
+        s = Math.sin((e.rot || 0) * D2R),
+        P = (x, y) => {
+          x *= e.sx ?? 1;
+          y *= e.sy ?? 1;
+          return [e.p[0] + x * c - y * s, e.p[1] + x * s + y * c];
+        },
+        x = j.a[0];
+      for (const y of [j.a[1], j.b[1]]) sg.push([P(-x, y), P(x, y)]);
+      sg.push([P(x, j.a[1]), P(x, j.b[1])], [P(-x, j.a[1]), P(-x, j.b[1])]);
+    };
     for (const e of d.ents) {
       if (['dim', 'leader', 'hatch', 'text'].includes(e.t) || !d.style(e).on) continue;
+      if (room && e.layer === 'Провода') continue;
+      if (room && e.t === 'insert') {
+        across(e);
+        continue;
+      }
       const f = (q) => {
         for (const s of d.segs(q)) {
           const v = flat([s], 0.02);
@@ -465,7 +487,7 @@
         if (!ps.length) a.need('нужна точка внутри контура');
         for (const p of ps) {
           const l = trace(this, p);
-          if (!l) fail(`Вокруг точки ${p} нет замкнутого контура`);
+          if (!l) fail(`Вокруг точки ${AC.big(this, p)} нет замкнутого контура`);
           out.push(this.add({ ...b, loops: l }));
         }
       } else {
@@ -660,7 +682,7 @@
       return { c: rp(s.c), r: rd(s.r), seg: s };
     }
     const c = a.pt('центр');
-    return { c, r: a.num('радиус') };
+    return { c, r: a.lnum('радиус') };
   };
   cmd(
     'DIMRAD DRA РАДИУС РЗР',
@@ -817,8 +839,8 @@
       const s = a.sel(),
         n = Math.round(a.num('колонок')),
         m = Math.round(a.num('рядов')),
-        dx = a.num('dx'),
-        dy = a.num('dy', 0);
+        dx = a.lnum('dx'),
+        dy = a.lnum('dy', 0);
       if (n < 1 || m < 1 || n * m > 10000) a.need('неверное число копий');
       const o = [...s];
       for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) if (i || j) o.push(...tr(this, s, mT(i * dx, j * dy), 1));
@@ -878,7 +900,7 @@
     'OFFSET расстояние объект сторона x,y',
     'параллельная копия на расстоянии, точка показывает сторону',
     function (a) {
-      const d = a.num('расстояние'),
+      const d = a.lnum('расстояние'),
         s = a.sel(),
         p = a.pt('сторона');
       if (!(d > 0)) a.need('расстояние больше нуля');
@@ -974,7 +996,7 @@
           c = cuts(this, e, P.segs, E);
         let R;
         if (P.closed) {
-          if (c.length < 2) fail(`Рядом с ${p} нет двух пересечений, резать не по чему`);
+          if (c.length < 2) fail(`Рядом с ${AC.big(this, p)} нет двух пересечений, резать не по чему`);
           let lo = c.filter((v) => v < u - 1e-6).pop(),
             hi = c.find((v) => v > u + 1e-6);
           if (lo === undefined) lo = c[c.length - 1] - n;
@@ -984,7 +1006,8 @@
           const cc = c.filter((v) => v > 1e-6 && v < n - 1e-6),
             lo = cc.filter((v) => v < u - 1e-6).pop(),
             hi = cc.find((v) => v > u + 1e-6);
-          if (lo === undefined && hi === undefined) fail(`Рядом с ${p} нет пересечений, резать не по чему`);
+          if (lo === undefined && hi === undefined)
+            fail(`Рядом с ${AC.big(this, p)} нет пересечений, резать не по чему`);
           R = [];
           if (lo !== undefined) R.push(slice(P.segs, 0, lo));
           if (hi !== undefined) R.push(slice(P.segs, hi, n));
@@ -1216,7 +1239,7 @@
     'FILLET радиус AT x,y x,y | FILLET радиус #1 #2 | FILLET радиус #полилиния',
     'скругление угла; радиус 0 сводит линии в угол; одна полилиния скругляет все углы',
     function (a) {
-      const r = a.num('радиус');
+      const r = a.lnum('радиус');
       if (r < 0) a.need('радиус не меньше нуля');
       const k = corner(this, a);
       if (k.all) return polyAll(this, k.all, filMk(r), 'Радиус');
@@ -1244,8 +1267,8 @@
     'CHAMFER d1 [d2] AT x,y x,y | CHAMFER d1 #полилиния',
     'фаска',
     function (a) {
-      const d1 = a.num('катет'),
-        d2 = a.isNum() ? a.num() : d1;
+      const d1 = a.lnum('катет'),
+        d2 = a.isNum() ? a.lnum() : d1;
       if (!(d1 > 0 && d2 > 0)) a.need('катеты больше нуля');
       const k = corner(this, a),
         mk = chMk(d1, d2);
@@ -1489,7 +1512,7 @@
         o = a.props(),
         tx = a.ks(['text', 'txt', 'текст']),
         h = a.kn('h'),
-        r = a.kn('r'),
+        r = a.len('r'),
         rot = a.kn('rot'),
         al = a.has('al') ? align(a) : undefined,
         sp = a.kn('sp'),
@@ -1705,7 +1728,7 @@
     function (a) {
       const p = a.pts(),
         c = a.word(...CL),
-        t = a.kn('t');
+        t = a.len('t');
       if (p.length < 2) a.need('нужно минимум две точки');
       if (!(t > 0)) a.need('укажи толщину t=');
       const o = a.props(),
@@ -1774,7 +1797,7 @@
             }
           }
         });
-      if (!b) fail(`Точка ${p} не попадает в стену`);
+      if (!b) fail(`Точка ${AC.big(d, p)} не попадает в стену`);
       p = b.t;
     }
     const rot = a.kn('rot'),
@@ -1803,7 +1826,7 @@
       ].map((q) => add(c, G.mVec(R, q)));
     for (const s of [-1, 1])
       if (!f(add(c, G.mVec(R, [s * (w / 2 - 1e-3), 0]))))
-        fail(`Проём шириной ${fnum(w)} не помещается в стену у точки ${p}`);
+        fail(`Проём шириной ${fnum(w * AC.mOf(d))} не помещается в стену у точки ${AC.big(d, p)}`);
     const cb = AC.G.boxOf(cut),
       K = W.map((e, i) => [e.id, Ls[i], e]).filter((q) => AC.G.boxHit(AC.G.boxOf(q[1]), cb, 0.01));
     d.del(K.map((q) => q[0]));
@@ -1832,7 +1855,7 @@
     'DOOR x,y w=ширина [two=1] [mirror=1] [flip=1] [rot=]',
     'дверь: сама вырезает проём в стене; two две створки, mirror петли с другой стороны, flip открывается в другую сторону',
     function (a) {
-      const w = a.kn('w');
+      const w = a.len('w');
       if (!(w > 0)) a.need('укажи ширину w=');
       const two = a.kn('two', 0),
         m = a.kn('mirror', 0),
@@ -1873,7 +1896,7 @@
     'WINDOW x,y w=ширина [rot=]',
     'окно: само вырезает проём в стене',
     function (a) {
-      const w = a.kn('w');
+      const w = a.len('w');
       if (!(w > 0)) a.need('укажи ширину w=');
       const h = hole(this, a, w),
         y = h.t / 2,
@@ -1908,7 +1931,7 @@
     'GATE x,y w=ширина [flip=1] [rot=]',
     'подъёмные ворота: вырезает проём, пунктиром показан поднятый щит',
     function (a) {
-      const w = a.kn('w');
+      const w = a.len('w');
       if (!(w > 0)) a.need('укажи ширину w=');
       const fl = a.kn('flip', 0),
         h = hole(this, a, w),
@@ -1949,6 +1972,100 @@
     },
     'Здание',
   );
+
+  /* Другой масштаб листа: линии меняются, а текст, размеры и условные обозначения остаются своей высоты */
+  function rescale(e, k) {
+    const n = xform(e, mS(k, k)),
+      P = (p) => rp(mul(p, k));
+    if (e.t === 'pline' && e.w) n.w = e.w;
+    if (e.t === 'hatch') n.sp = e.sp;
+    if (e.t === 'text') return { ...e, p: P(e.p) };
+    if (e.t === 'leader') n.h = e.h;
+    if (e.t === 'insert' && AC.LIB && AC.LIB[e.b]) return { ...e, p: P(e.p) };
+    if (e.t === 'dim') {
+      n.h = e.h;
+      n.lf = rd((e.lf || 1) / k);
+    }
+    return n;
+  }
+  /* Значки на листе не меняют размер. Щит и коробка держатся спинкой за стену, провода держатся за значки */
+  const BACK = { PANEL: 2.5, JBOX: 2 };
+  AC.BACK = BACK;
+  function rescaleAll(d, k) {
+    const old = d.ents.filter((e) => !e.sys),
+      pos = new Map(),
+      icons = old.filter((e) => e.t === 'insert' && AC.LIB && AC.LIB[e.b]);
+    for (const e of icons) {
+      const a = (e.rot || 0) * D2R,
+        n = mul([-Math.sin(a), Math.cos(a)], (BACK[e.b] || 0) * (e.sy ?? 1)),
+        p = rp(add(mul(sub(e.p, n), k), n));
+      pos.set(e.id, { at: e.p, p, v: sub(p, e.p), pt: d.pins(e), sg: d.segs(e) });
+    }
+    const hold = (q) => {
+      for (const o of pos.values())
+        if (near(o.at, q, 0.02) || o.pt.some((z) => dist(z, q) < 0.02) || o.sg.some((s) => sNear(s, q).d < 0.02))
+          return rp(add(q, o.v));
+      return null;
+    };
+    for (const e of old) {
+      const n = rescale(e, k);
+      if (pos.has(e.id)) n.p = pos.get(e.id).p;
+      const net = (d.s.layers[e.layer] || {}).net;
+      if (net && e.t === 'line') {
+        n.a = hold(e.a) || n.a;
+        n.b = hold(e.b) || n.b;
+      } else if (net && e.t === 'pline' && !e.closed) {
+        const m = e.p.length;
+        n.p = n.p.map((q) => [...q]);
+        for (const [i, j] of [
+          [0, 1],
+          [m - 1, m - 2],
+        ]) {
+          const h = hold(e.p[i]);
+          if (!h) continue;
+          // ровный участок остаётся ровным: сосед сдвигается вместе с концом
+          if (m > 2 && j > 0 && j < m - 1)
+            for (const ax of [0, 1]) if (Math.abs(e.p[i][ax] - e.p[j][ax]) < 1e-6) n.p[j][ax] = h[ax];
+          n.p[i][0] = h[0];
+          n.p[i][1] = h[1];
+        }
+      }
+      d.swap(e.id, n);
+    }
+  }
+  /* Копия чертежа 1:1 для AutoCAD: длины настоящие, рамка и текст увеличены в масштаб раз */
+  AC.real = (d) => {
+    const M = AC.mOf(d);
+    if (M === 1) return d;
+    const o = new AC.Doc(),
+      j = JSON.parse(JSON.stringify(d));
+    o.load({
+      ...j,
+      sheet: j.sheet && { ...j.sheet, W: j.sheet.W * M, H: j.sheet.H * M },
+      set: { ...j.set, h: j.set.h * M, dh: j.set.dh * M, lf: 1, m: undefined },
+    });
+    o.s.ents = o.s.ents.map((e) => {
+      const n = xform(e, mS(M, M));
+      if (e.t === 'dim') n.lf = rd((e.lf || 1) / M);
+      return n;
+    });
+    o.ltscale = M;
+    return o;
+  };
+
+  /* Обратно: чертёж в настоящих мм (обычный файл AutoCAD) превратить в лист масштаба 1:M */
+  AC.paper = (d, M) => {
+    if (!(M > 0) || M === 1) return d;
+    const k = 1 / M;
+    d.s.ents = d.s.ents.map((e) => {
+      const n = xform(e, mS(k, k));
+      if (e.t === 'dim') n.lf = rd((e.lf || 1) * M);
+      return n;
+    });
+    d.s.set = { ...d.s.set, m: M, lf: M };
+    d.rev++;
+    return d;
+  };
 
   /* ───────── Слои, блоки, настройки ───────── */
   cmd(
@@ -2058,8 +2175,8 @@
   );
   cmd(
     'SET НАСТРОЙКА',
-    'SET [h=высота текста] [dh=высота размеров] [lf=множитель размеров] [tick=1]',
-    'настройки; при масштабе вида 1:2 ставь lf=2, при 1:100 lf=100; tick=1 ставит строительные засечки вместо стрелок',
+    'SET [m=масштаб] [h=высота текста] [dh=высота размеров] [tick=1] [lf=множитель размеров]',
+    'настройки; m=100 это масштаб 1:100: дальше все точки, длины, толщины стен и радиусы пишутся в НАСТОЯЩИХ мм (комната 6 м это 6000), а высота текста h, размеры и блоки остаются в мм листа; tick=1 ставит строительные засечки вместо стрелок; lf старый способ для чертежа в мм листа',
     function (a) {
       const s = { ...this.s.set },
         tk = a.kn(['tick', 'засечки']);
@@ -2071,6 +2188,14 @@
           s[k] = v;
         }
       }
+      const m = a.kn(['m', 'масштаб']);
+      if (m !== undefined) {
+        if (!(m > 0 && m <= 1e5)) a.need('m больше нуля, например m=100 для 1:100');
+        const k = (this.s.set.m || this.s.set.lf || 1) / m;
+        s.m = s.lf = m;
+        // сменили масштаб: настоящие размеры те же, на листе всё стало крупнее или мельче
+        if (Math.abs(k - 1) > 1e-9) rescaleAll(this, k);
+      } else if (a.has('lf') && s.m) s.m = 1; // старые скрипты с lf= пишут точки в мм листа
       this.s.set = s;
       return [];
     },
@@ -2094,8 +2219,9 @@
     function (a, c) {
       const p = a.pt(),
         q = a.pt();
+      const M = AC.mOf(this);
       c.log.push(
-        `Расстояние ${fnum(dist(p, q))}, угол ${fnum(norm(ang(sub(q, p))) / D2R)}°, dx ${fnum(q[0] - p[0])}, dy ${fnum(q[1] - p[1])}`,
+        `Расстояние ${fnum(dist(p, q) * M)}, угол ${fnum(norm(ang(sub(q, p))) / D2R)}°, dx ${fnum((q[0] - p[0]) * M)}, dy ${fnum((q[1] - p[1]) * M)}`,
       );
       return [];
     },
@@ -2106,10 +2232,13 @@
     'AREA объекты | AREA AT x,y',
     'площадь и периметр',
     function (a, c) {
+      const M = AC.mOf(this),
+        S2 = (v) => `${fnum(v * M * M)}${M > 1 ? ` (${fnum((v * M * M) / 1e6)} м²)` : ''}`;
       if (a.word('AT')) {
-        const l = trace(this, a.pt());
+        const p = a.pt(),
+          l = trace(this, p, 1) || trace(this, p);
         if (!l) fail('Нет замкнутого контура');
-        c.log.push(`Площадь ${fnum(Math.abs(area(l[0])) - l.slice(1).reduce((s, x) => s + Math.abs(area(x)), 0))}`);
+        c.log.push(`Площадь ${S2(Math.abs(area(l[0])) - l.slice(1).reduce((s, x) => s + Math.abs(area(x)), 0))}`);
         return [];
       }
       for (const i of a.sel()) {
@@ -2124,7 +2253,7 @@
           for (const g of P.segs) if (g.k === 'a') ar += (g.r * g.r * (g.w - Math.sin(g.w))) / 2;
           ar = Math.abs(ar);
         }
-        c.log.push(`#${i} ${AC.TN[e.t]}: ${P.closed ? `площадь ${fnum(ar)}, ` : ''}длина ${fnum(len)}`);
+        c.log.push(`#${i} ${AC.TN[e.t]}: ${P.closed ? `площадь ${S2(ar)}, ` : ''}длина ${fnum(len * M)}`);
       }
       return [];
     },
@@ -2389,6 +2518,10 @@
             for (const o of E) {
               if (o.t !== 'insert' || !boxHit(this.bbox(o), [p[0], p[1], p[0], p[1]], 3) || this.pins(o).length)
                 continue;
+              if (dist(o.p, p) < d) {
+                d = dist(o.p, p);
+                w = o;
+              }
               for (const g of this.segs(o)) {
                 const n = sNear(g, p);
                 if (n.d < d) {
@@ -2402,7 +2535,7 @@
               P(
                 'err',
                 'gap',
-                `Провод ${nm(e)} не дотянут на ${fnum(+d.toFixed(2))} мм до #${w.id} в точке ${fnum(rd(p[0]))}; ${fnum(rd(p[1]))}`,
+                `Провод ${nm(e)} не дотянут на ${fnum(+d.toFixed(2))} мм до #${w.id} в точке ${fnum(rd(p[0] * AC.mOf(this)))}; ${fnum(rd(p[1] * AC.mOf(this)))}`,
                 [e.id, w.id],
                 p,
               );
@@ -2410,7 +2543,7 @@
               P(
                 'warn',
                 'open',
-                `Конец провода ${nm(e)} висит в воздухе в точке ${fnum(rd(p[0]))}; ${fnum(rd(p[1]))}`,
+                `Конец провода ${nm(e)} висит в воздухе в точке ${fnum(rd(p[0] * AC.mOf(this)))}; ${fnum(rd(p[1] * AC.mOf(this)))}`,
                 [e.id],
                 p,
               );
