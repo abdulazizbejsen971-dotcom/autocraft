@@ -3154,6 +3154,9 @@
     if ((s.m || 1) === 1 && s.lf !== 1 && s.lf > 0) d.s.set = { ...s, m: s.lf };
   };
   function load(d, t, id) {
+    // в старых чертежах провода были зелёные
+    const w = d.s.layers['Провода'];
+    if (w && w.color === 3) d.s.layers = { ...d.s.layers, Провода: { ...w, color: 150 } };
     adopt(d);
     doc = d;
     title = t || 'Чертёж';
