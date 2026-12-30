@@ -46,6 +46,7 @@
       light: false,
       wf: true,
       txt: true,
+      zoom: 100,
       cur: { k: 'cross', size: 48, box: 4, w: 1, color: '' },
       keys: {},
       on: { end: 1, mid: 1, int: 1, cen: 1, perp: 1, quad: 1, pin: 1, near: 0 },
@@ -98,6 +99,17 @@
       (a) =>
         s[a.length];
   const I = {
+    pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6',
+    img: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
+    prj: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
+    open: 'M4 19V5h6l2 2h7v3M4 19l3-9h14l-3 9z',
+    ai: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3M19 14v4M17 16h4',
+    code: 'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',
+    cur: 'M12 3v7M12 14v7M3 12h7M14 12h7M10 10h4v4h-4z',
+    keys: 'M3 7h18v11H3zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
+    view: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4h4V5zM7 15v4h4v-4z',
+    help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17h.01',
+    prop: 'M4 5h16v14H4zM4 9h16M9 9v10',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     line: 'M4 20 20 4',
     pl: 'M3 19l6-10 5 6 7-11',
@@ -186,7 +198,7 @@
       close: (a) => 'PLINE ' + a.map(F).join(' ') + ' C',
     },
     rect: {
-      n: 'Прямоуг.',
+      n: 'Прямоугольник',
       i: 'rect',
       a: 'REC RECT RECTANGLE ПР ПРЯМОУГ ПРЯМОУГОЛЬНИК',
       s: seq(p('Первый угол'), p('Второй угол, можно набрать 4000,3000')),
@@ -630,6 +642,7 @@
   }
   let sv;
   function changed() {
+    $('dname').textContent = title;
     for (const i of [...sel]) if (!doc.byId(i)) sel.delete(i);
     mark = null;
     $('bUndo').disabled = !doc.undoS.length;
@@ -1007,7 +1020,7 @@
     const w = b[2] - b[0] || 100,
       h = b[3] - b[1] || 100,
       m = W < 600 ? 10 : 22,
-      bt = 16;
+      bt = W < 600 ? 16 : 78; // внизу поверх чертежа лежит командная строка
     view.s = Math.max(0.0005, Math.min((W - 2 * m) / w, (H - m - bt) / h, 200));
     view.x = (b[0] + b[2]) / 2 - W / 2 / view.s;
     view.y = (b[1] + b[3]) / 2 - (bt + (H - m - bt) / 2) / view.s;
@@ -2114,8 +2127,9 @@
 
   /* ───────── Настройки ───────── */
   let setTab = 'cur';
-  function settings() {
+  function settings(k) {
     const D = $('dSet');
+    if (k) setTab = k;
     if (!D.open) D.showModal();
     setFill();
   }
@@ -2126,7 +2140,10 @@
     }
     if (setTab === 'cur') setCur();
     if (setTab === 'keys') setKeys();
-    if (setTab === 'view') $('sTxt').setAttribute('aria-pressed', String(opt.txt));
+    if (setTab === 'view') {
+      $('sTxt').setAttribute('aria-pressed', String(opt.txt));
+      $('sZoom').value = opt.zoom;
+    }
   }
   function setCur() {
     const o = opt.cur;
@@ -2227,49 +2244,107 @@
   $('cReset').onclick = () => saveCur({ k: 'cross', size: 48, box: 4, w: 1, color: '' });
   $('kFind').oninput = () => ((wait = null), setKeys());
   $('kReset').onclick = () => ((opt.keys = {}), (wait = null), keepOpt(), ribFill(), setKeys('Клавиши снова обычные.'));
+  // размер окна: 100 это как в AutoCAD. На телефоне кнопки и так крупные
+  const zoom = () => document.documentElement.style.setProperty('--z', innerWidth > 860 ? opt.zoom / 100 : 1);
+  zoom();
+  addEventListener('resize', zoom);
+  $('sZoom').onchange = () => ((opt.zoom = +$('sZoom').value), keepOpt(), zoom());
   $('sTxt').onclick = () => ((opt.txt = !opt.txt), keepOpt(), ribFill(), setFill());
   if (opt.cur.k === 'sys') $('ov').style.cursor = 'default';
 
   /* ───────── Лента ───────── */
   const SVG = (k) => `<svg class="i" viewBox="0 0 24 24"><path d="${I[k]}"/></svg>`,
     act = (n, i, f, big) => ({ n, i, f, big });
+  /* Лента: группы с подписью. Звёздочка: большая кнопка, # блок, [..] список «Ещё» */
   const RIB = {
     home: [
-      'Чертить',
+      'Главная',
       [
-        ['line', 'pline', 'rect', 'circle', 'arc', 'ellipse', 'polygon', 'hatch'],
-        ['text', 'leader'],
-      ],
-    ],
-    edit: [
-      'Править',
-      [
-        ['move', 'copy', 'rotate', 'mirror', 'scale', 'erase'],
-        ['trim', 'extend', 'offset', 'fillet'],
-        [['stretch', 'chamfer', 'array', 'polar', 'break', 'join', 'explode', 'union']],
+        ['Рисование', ['line*', 'pline*', 'circle*', 'rect', 'arc', 'ellipse', 'polygon', 'hatch']],
+        [
+          'Редактирование',
+          [
+            'move',
+            'copy',
+            'stretch',
+            'rotate',
+            'mirror',
+            'scale',
+            'trim',
+            'extend',
+            'offset',
+            'fillet',
+            'chamfer',
+            'erase',
+            'array',
+            'polar',
+            ['break', 'join', 'explode', 'union'],
+          ],
+        ],
+        ['Аннотации', ['text*', 'dim*', 'leader', 'dimrad', 'dimang']],
+        ['Слои', ['@layer']],
+        ['Измерить', ['dist', 'area', 'win']],
       ],
     ],
     bld: [
       'Здание',
       [
-        ['wall', 'door', 'window', 'gate'],
-        ['#COLUMN', 'dim', 'area'],
+        ['Стены и проёмы', ['wall*', 'door*', 'window*', 'gate*']],
+        ['Оси и размеры', ['#COLUMN', 'dim*', 'text', 'area', 'dist']],
+        ['Редактирование', ['move', 'copy', 'erase', 'rotate', 'mirror', 'trim']],
+        ['Слои', ['@layer']],
       ],
     ],
     el: [
       'Электрика',
       [
-        ['#SOCKET', '#SOCKET2', '#SWITCH', '#SWITCH2', '#LAMP', '#LAMPL', '#PANEL', '#JBOX'],
-        ['wire'],
-        [act('Все блоки', 'all', () => tab('blk')), act('Расчёт щита', 'pnl', () => panelDlg())],
+        ['План', ['#SOCKET', '#SOCKET2', '#SOCKET44', '#SWITCH', '#SWITCH2', '#LAMP', '#LAMPL', '#PANEL', '#JBOX']],
+        ['Провода', ['wire*']],
+        ['Схема', ['#QF', '#QFD', '#QS', '#KM', '#PI', '#CABLE', '#GND', '#NODE']],
+        ['Ещё', [act('Все блоки', 'all', () => tab('blk'), 1), act('Расчёт щита', 'pnl', () => panelDlg(), 1)]],
       ],
     ],
     dim: [
-      'Размеры',
+      'Аннотации',
       [
-        ['dim', 'dimali', 'dimrad', 'dimdia', 'dimang'],
-        ['text', 'leader'],
-        ['dist', 'area'],
+        ['Размеры', ['dim*', 'dimali*', 'dimrad', 'dimdia', 'dimang']],
+        ['Надписи', ['text*', 'leader*', 'hatch*']],
+        ['Измерить', ['dist', 'area']],
+        ['Слои', ['@layer']],
+      ],
+    ],
+    out: [
+      'Вывод',
+      [
+        ['Лист', [act('Лист и штамп', 'sheet', () => sheet(), 1), act('Проверка', 'chk', () => tab('chk'), 1)]],
+        [
+          'Сохранить',
+          [
+            act('DXF для AutoCAD', 'save', () => saveAs.dxf(), 1),
+            act('PDF', 'pdf', () => saveAs.pdf(), 1),
+            act('Картинка', 'img', () => saveAs.png(), 1),
+            act('Проект', 'prj', () => saveAs.json(), 1),
+          ],
+        ],
+        ['Открыть', [act('Открыть файл', 'open', () => $('fOpen').click(), 1)]],
+      ],
+    ],
+    man: [
+      'Управление',
+      [
+        [
+          'Нейронка',
+          [act('Нейронка', 'ai', () => tab('ai'), 1), act('Вставить команды', 'code', () => tab('code'), 1)],
+        ],
+        [
+          'Настройки',
+          [
+            act('Курсор', 'cur', () => settings('cur'), 1),
+            act('Горячие клавиши', 'keys', () => settings('keys'), 1),
+            act('Вид окна', 'view', () => settings('view'), 1),
+          ],
+        ],
+        ['Справка', [act('Справка', 'help', () => $('showHelp').click(), 1)]],
       ],
     ],
   };
@@ -2305,81 +2380,91 @@
     b.dataset.t = k;
     return b;
   };
+  const lab = (t) => el('span', { textContent: t });
+  function moreBtn(list) {
+    // редкие инструменты лежат в меню
+    const b = el(
+      'button',
+      {
+        type: 'button',
+        innerHTML: SVG('more'),
+        title: 'Остальные инструменты',
+        onclick: (e) => {
+          e.stopPropagation();
+          const m = $('mFile');
+          m.textContent = '';
+          m.append(
+            ...list.map((k) => {
+              const q = toolBtn(k, () => ((m.hidden = true), setTool(k)));
+              q.className = 'mi';
+              return q;
+            }),
+          );
+          show(m, b);
+        },
+      },
+      lab('Ещё'),
+    );
+    return b;
+  }
   function ribFill() {
     const R = $('rib');
     R.textContent = '';
     R.classList.toggle('mini', !opt.txt);
     const w = el('div', { id: 'tools', className: 'on' }),
+      group = (cap, ...c) =>
+        w.append(el('div', { className: 'gr' }, el('div', {}, ...c), el('small', { textContent: cap }))),
       sb = el(
         'button',
-        { type: 'button', innerHTML: SVG('ptr'), title: 'Выбор (Esc)', onclick: () => setTool(null) },
-        el('span', { textContent: 'Выбор' }),
+        { type: 'button', className: 'big', innerHTML: SVG('ptr'), title: 'Выбор (Esc)', onclick: () => setTool(null) },
+        lab('Выбор'),
       );
     sb.dataset.t = 'sel';
-    w.append(el('div', { className: 'gr' }, sb));
-    for (const list of RIB[rtab][1]) {
-      const g = el('div', { className: 'gr' });
-      for (const x of list) {
-        if (Array.isArray(x)) {
-          // редкие инструменты лежат в меню
-          const b = el(
-            'button',
-            {
-              type: 'button',
-              innerHTML: SVG('more'),
-              title: 'Остальные инструменты',
-              onclick: (e) => {
-                e.stopPropagation();
-                const m = $('mFile');
-                m.textContent = '';
-                m.append(
-                  ...x.map((k) => {
-                    const q = toolBtn(k, () => ((m.hidden = true), setTool(k)));
-                    q.className = 'mi';
-                    return q;
-                  }),
-                );
-                show(m, b);
-              },
-            },
-            el('span', { textContent: 'Ещё' }),
-          );
-          g.append(b);
-        } else if (typeof x === 'object')
-          g.append(
-            el(
-              'button',
-              { type: 'button', innerHTML: SVG(x.i), title: x.n, onclick: x.f },
-              el('span', { textContent: x.n }),
-            ),
-          );
-        else if (x[0] === '#') {
-          const n = x.slice(1);
-          g.append(
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'blk',
-                innerHTML: thumbs(n),
-                title: AC.LIB[n].desc,
-                onclick: () => putBlock(n),
-              },
-              el('span', { textContent: AC.BNAME[n] || n }),
-            ),
-          );
-        } else g.append(toolBtn(x));
-      }
-      w.append(g);
-    }
-    w.append(
-      el(
-        'div',
-        { className: 'gr end' },
-        layerSel(),
-        el('button', { type: 'button', innerHTML: SVG('all'), title: 'Слои', onclick: () => tab('lay') }),
-      ),
-    );
+    group('Выбор', sb);
+    for (const [cap, list] of RIB[rtab][1])
+      group(
+        cap,
+        ...list.flatMap((x) => {
+          if (x === '@layer')
+            return [
+              layerSel(),
+              el('button', { type: 'button', innerHTML: SVG('all'), onclick: () => tab('lay') }, lab('Свойства слоёв')),
+              el(
+                'button',
+                { type: 'button', innerHTML: SVG('prop'), onclick: () => tab('prop') },
+                lab('Свойства объекта'),
+              ),
+            ];
+          if (Array.isArray(x)) return [moreBtn(x)];
+          if (typeof x === 'object')
+            return [
+              el(
+                'button',
+                { type: 'button', className: x.big ? 'big' : '', innerHTML: SVG(x.i), title: x.n, onclick: x.f },
+                lab(x.n),
+              ),
+            ];
+          if (x[0] === '#') {
+            const n = x.slice(1);
+            return [
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'blk',
+                  innerHTML: thumbs(n),
+                  title: AC.LIB[n].desc,
+                  onclick: () => putBlock(n),
+                },
+                lab(AC.BNAME[n] || n),
+              ),
+            ];
+          }
+          const b = toolBtn(x.replace('*', ''));
+          if (x.endsWith('*')) b.className = 'big';
+          return [b];
+        }),
+      );
     R.append(w);
     for (const k in RIB) $('rt-' + k).setAttribute('aria-selected', String(k === rtab));
     ribLayer();
@@ -3704,6 +3789,8 @@
   $('bUndo').onclick = undo;
   $('bRedo').onclick = redo;
   $('bSet').onclick = () => settings();
+  $('bOpen').onclick = () => $('fOpen').click();
+  $('bSave').onclick = () => saveAs.dxf();
   $('bFit').onclick = () => fit();
   $('bAI').onclick = () => ($('main').classList.contains('nop') || tb !== 'ai' ? tab('ai') : panel(false));
   $('xSide').onclick = () => panel(false);
