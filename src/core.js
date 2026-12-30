@@ -4,7 +4,7 @@
   else root.AutoCraft = factory(root.ACFont);
 })(typeof self !== 'undefined' ? self : this, function (FONT) {
   'use strict';
-  const AC = { version: '1.5.1' };
+  const AC = { version: '1.6.0' };
   const PI = Math.PI,
     TAU = 2 * PI,
     D2R = PI / 180,

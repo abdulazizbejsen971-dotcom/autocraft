@@ -1,6 +1,6 @@
 {
   "name": "autocraft-cad",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Чертёжная программа по ГОСТ для человека и нейронки: окно в браузере, консоль, MCP сервер, DXF для AutoCAD, PDF",
   "keywords": ["cad", "dxf", "gost", "mcp", "drafting", "autocad", "ai", "чертёж", "гост"],
   "license": "GPL-3.0-or-later",

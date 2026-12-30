@@ -45,6 +45,9 @@
       dyn: true,
       light: false,
       wf: true,
+      txt: true,
+      cur: { k: 'cross', size: 48, box: 4, w: 1, color: '' },
+      keys: {},
       on: { end: 1, mid: 1, int: 1, cen: 1, perp: 1, quad: 1, pin: 1, near: 0 },
     },
     OS = 'autocraft.opt',
@@ -52,7 +55,8 @@
   try {
     const o = JSON.parse(localStorage.getItem(OS)) || {};
     for (const k in o)
-      if (k in opt && typeof o[k] === typeof opt[k]) opt[k] = k === 'on' ? { ...opt.on, ...o.on } : o[k];
+      if (k in opt && typeof o[k] === typeof opt[k])
+        opt[k] = k === 'on' || k === 'cur' || k === 'keys' ? { ...opt[k], ...o[k] } : o[k];
   } catch {}
   const keepOpt = () => {
     try {
@@ -94,6 +98,7 @@
       (a) =>
         s[a.length];
   const I = {
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
     line: 'M4 20 20 4',
     pl: 'M3 19l6-10 5 6 7-11',
     rect: 'M4 6h16v12H4z',
@@ -584,7 +589,7 @@
       b.setAttribute('aria-pressed', String(!!on()));
       return b;
     };
-  const icon = (i) => `<svg class="i"><path d="${I[i]}"/></svg>`,
+  const icon = (i) => `<svg class="i" viewBox="0 0 24 24"><path d="${I[i]}"/></svg>`,
     ALI = {};
   for (const [k, t] of Object.entries(T)) {
     if (typeof t === 'string') continue;
@@ -932,7 +937,7 @@
   function theme() {
     if (opt.light) document.documentElement.setAttribute('data-ui', 'light');
     else document.documentElement.removeAttribute('data-ui');
-    $('tBg').textContent = opt.light ? 'Тёмный фон' : 'Светлый фон';
+    $('tBg').setAttribute('aria-pressed', String(!!opt.light));
     const s = getComputedStyle(document.documentElement),
       pr = el('span');
     document.body.append(pr);
@@ -1354,24 +1359,39 @@
         1,
       );
     }
-    if (inside) {
-      const q = s && s.k === 'p' ? cur : raw,
-        x = Math.round(X(q[0])) + 0.5,
-        y = Math.round(Y(q[1])) + 0.5,
-        k = s && s.k === 'p' ? 4e3 : 13;
-      c.strokeStyle = col.ink;
-      c.globalAlpha = k > 99 ? 0.5 : 0.95;
-      c.lineWidth = 1;
-      c.beginPath();
-      c.moveTo(x - k, y);
-      c.lineTo(x + k, y);
-      c.moveTo(x, y - k);
-      c.lineTo(x, y + k);
-      c.stroke();
-      c.globalAlpha = 0.95;
-      c.strokeRect(x - 4, y - 4, 8, 8);
-      c.globalAlpha = 1;
+    if (inside && !(touch && !tool)) {
+      const q = s && s.k === 'p' ? cur : raw;
+      drawCur(c, X(q[0]), Y(q[1]));
     }
+  }
+  /* Курсор рисуем сами: вид, размер и цвет берём из настроек */
+  function drawCur(c, x, y) {
+    const o = opt.cur,
+      h = o.w % 2 ? 0.5 : 0,
+      b = o.box,
+      k = o.k === 'full' ? 6000 : o.size;
+    if (o.k === 'sys') return;
+    x = Math.round(x) + h;
+    y = Math.round(y) + h;
+    c.setLineDash([]);
+    c.strokeStyle = o.color || col.ink;
+    c.lineWidth = o.w;
+    c.globalAlpha = 1;
+    c.beginPath();
+    if (o.k !== 'box') {
+      // внутри квадратика линий нет, видно точку под курсором
+      for (const [u, v] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        c.moveTo(x + u * b, y + v * b);
+        c.lineTo(x + u * Math.max(k, b), y + v * Math.max(k, b));
+      }
+    }
+    if (b) c.rect(x - b, y - b, 2 * b, 2 * b);
+    c.stroke();
   }
   function tag(c, t, x, y, hot) {
     c.font = '500 13px "Golos Text",sans-serif';
@@ -1687,7 +1707,14 @@
       if (!hover) return toast('Здесь ничего нет');
       return push({ id: hover, p: raw.slice() });
     }
-    if (s && (s.k === 'n' || s.k === 't')) return $('pill').querySelector('input').focus();
+    if (s && s.k === 'n') {
+      // щёлкнул по чертежу: число в подсказке подходит, идём дальше с этой же точки
+      $('pill').querySelector('button.go').click();
+      const z = step();
+      if (z && z !== s && (z.k === 'p' || z.k === 'e')) click(x, y, add_, tl);
+      return;
+    }
+    if (s && s.k === 't') return $('pill').querySelector('input').focus();
     if (hover) {
       if (sel.has(hover)) sel.delete(hover);
       else {
@@ -1864,40 +1891,16 @@
       return;
     }
     if (inp && !(mine && empty)) return;
-    if (c && cd === 'KeyZ') {
+    const h = combo(e),
+      id = h && hotOf(h),
+      typed = !c && !e.altKey && e.key.length === 1;
+    // одиночная буква срабатывает, только если сейчас не набирают команду или текст
+    if (id && !(typed && (inp || (step() && step().k === 't')))) {
       e.preventDefault();
-      return e.shiftKey ? redo() : undo();
-    }
-    if (c && cd === 'KeyY') {
-      e.preventDefault();
-      return redo();
-    }
-    if (c && cd === 'KeyA') {
-      e.preventDefault();
-      doc.ents.forEach((x) => {
-        if (!x.sys) sel.add(x.id);
-      });
-      return refreshSel();
-    }
-    if (c && cd === 'KeyS') {
-      e.preventDefault();
-      return fileMenu();
+      if (!e.repeat) ACT[id].f();
+      return;
     }
     if (c || e.altKey) return;
-    if (e.key === 'Delete' && sel.size) return (exec(`ERASE ${ids([...sel])}`), refreshSel());
-    if (e.key === 'F3') {
-      e.preventDefault();
-      return $('tSnap').click();
-    }
-    if (e.key === 'F7') {
-      e.preventDefault();
-      return $('tGrid').click();
-    }
-    const fk = { F8: 'tOrtho', F10: 'tPolar', F12: 'tDyn' }[e.key];
-    if (fk) {
-      e.preventDefault();
-      return $(fk).click();
-    }
     if ((e.key === ' ' && !(step() && step().k === 't')) || (e.key === 'Enter' && !inp)) {
       e.preventDefault();
       return enter();
@@ -1917,7 +1920,21 @@
     e.preventDefault();
     const v = $('cmd').value;
     $('cmd').value = '';
+    if (!touch) $('cmd').blur(); // дальше снова работают горячие клавиши, а буквы сами вернут курсор в строку
     submit(v);
+  });
+  // Ctrl+V прямо на чертеже: команды от нейронки
+  addEventListener('paste', (e) => {
+    if (
+      e.defaultPrevented ||
+      /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) ||
+      document.querySelector('dialog[open]')
+    )
+      return;
+    const t = (e.clipboardData || self.clipboardData).getData('text');
+    if (!t.trim()) return;
+    e.preventDefault();
+    /\n\s*\S/.test(t.trim()) || /^\s*```/.test(t) ? script(t) : (($('cmd').value = t.trim()), $('cmd').focus());
   });
   /* несколько строк в командную строку: это скрипт от нейронки, выполняем сразу весь */
   $('cmd').addEventListener('paste', (e) => {
@@ -2039,85 +2056,220 @@
     );
   };
 
+  /* ───────── Горячие клавиши ───────── */
+  const press = (i) => () => $(i).click();
+  const ACT = {
+    undo: { n: 'Отменить', d: 'Ctrl+KeyZ', f: () => undo() },
+    redo: { n: 'Вернуть', d: 'Ctrl+KeyY', f: () => redo() },
+    del: { n: 'Удалить выбранное', d: 'Delete', f: () => sel.size && (exec(`ERASE ${ids([...sel])}`), refreshSel()) },
+    all: {
+      n: 'Выбрать всё',
+      d: 'Ctrl+KeyA',
+      f: () => (doc.ents.forEach((x) => !x.sys && sel.add(x.id)), refreshSel()),
+    },
+    file: { n: 'Меню «Файл»', d: 'Ctrl+KeyS', f: () => fileMenu() },
+    fit: { n: 'Показать всё', d: 'Home', f: () => fit() },
+    snap: { n: 'Привязка', d: 'F3', f: press('tSnap') },
+    grid: { n: 'Сетка', d: 'F7', f: press('tGrid') },
+    ortho: { n: 'Орто', d: 'F8', f: press('tOrtho') },
+    polar: { n: 'Углы', d: 'F10', f: press('tPolar') },
+    dyn: { n: 'Ввод у курсора', d: 'F12', f: press('tDyn') },
+    bg: { n: 'Светлый или тёмный фон', d: '', f: press('tBg') },
+    side: { n: 'Панель справа', d: '', f: press('bPanel') },
+    ai: { n: 'Нейронка', d: '', f: press('bAI') },
+    set: { n: 'Настройки', d: '', f: () => settings() },
+  };
+  for (const k in T) if (k !== 'insert' && T[k].n) ACT['t:' + k] = { n: T[k].n, d: '', f: () => setTool(k), tool: 1 };
+  const keyOf = (id) => opt.keys[id] ?? (ACT[id] ? ACT[id].d : ''),
+    hotOf = (h) => Object.keys(ACT).find((id) => keyOf(id) === h);
+  // по месту клавиши, а не по букве: в русской и английской раскладке работает одинаково
+  function combo(e) {
+    if (/^(Control|Shift|Alt|Meta|Dead|Unidentified)$/.test(e.key) || !e.code) return '';
+    return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + e.code;
+  }
+  const keyName = (h) =>
+      h
+        .replace(/Key|Digit/, '')
+        .replace(/Numpad(?=.)/, 'Num ')
+        .replace('Arrow', '')
+        .replace('BracketLeft', '[')
+        .replace('BracketRight', ']')
+        .replace('Semicolon', ';')
+        .replace('Quote', "'")
+        .replace('Backquote', '`')
+        .replace('Backslash', '\\')
+        .replace('Slash', '/')
+        .replace('Comma', ',')
+        .replace('Period', '.')
+        .replace('Minus', '-')
+        .replace('Equal', '=')
+        .replaceAll('+', ' + '),
+    hint = (n, id) => n + (keyOf(id) ? ` (${keyName(keyOf(id))})` : '');
+  function badKey(h) {
+    if (/^(Shift\+)?(Escape|Enter|Space|Tab|NumpadEnter)$/.test(h)) return 'Эта клавиша уже нужна для черчения';
+    if (/^(Digit|Numpad|Minus|Period|Comma)/.test(h)) return 'Цифрами вводится длина. Добавь Ctrl или Alt';
+    if (/^Ctrl\+(Shift\+)?Key[TNWRVC]$/.test(h) || /^F(5|11)$/.test(h)) return 'Это сочетание забирает браузер';
+    return '';
+  }
+
+  /* ───────── Настройки ───────── */
+  let setTab = 'cur';
+  function settings() {
+    const D = $('dSet');
+    if (!D.open) D.showModal();
+    setFill();
+  }
+  function setFill() {
+    for (const k of ['cur', 'keys', 'view']) {
+      $('s-' + k).hidden = k !== setTab;
+      $('st-' + k).setAttribute('aria-selected', String(k === setTab));
+    }
+    if (setTab === 'cur') setCur();
+    if (setTab === 'keys') setKeys();
+    if (setTab === 'view') $('sTxt').setAttribute('aria-pressed', String(opt.txt));
+  }
+  function setCur() {
+    const o = opt.cur;
+    document.querySelectorAll('#cKind button').forEach((b) => b.setAttribute('aria-pressed', String(b.value === o.k)));
+    for (const [i, k] of [
+      ['cSize', 'size'],
+      ['cBox', 'box'],
+      ['cW', 'w'],
+    ]) {
+      $(i).value = o[k];
+      $(i).nextElementSibling.textContent = o[k];
+    }
+    $('cSize').parentElement.hidden = o.k !== 'cross';
+    $('cBox').parentElement.hidden =
+      $('cW').parentElement.hidden =
+      $('cColor').parentElement.parentElement.hidden =
+        o.k === 'sys';
+    $('cAuto').setAttribute('aria-pressed', String(!o.color));
+    if (o.color) $('cColor').value = o.color;
+    $('ov').style.cursor = o.k === 'sys' ? 'default' : '';
+    // образец
+    const v = $('cPrev'),
+      w = v.clientWidth || 400,
+      hh = 150,
+      c = v.getContext('2d');
+    v.width = w * dpr;
+    v.height = hh * dpr;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawCur(c, w / 2, hh / 2);
+    if (o.k === 'sys') {
+      c.fillStyle = col.dim;
+      c.font = '14px sans-serif';
+      c.textAlign = 'center';
+      c.fillText('Обычная стрелка Windows', w / 2, hh / 2);
+    }
+    draw();
+  }
+  const saveCur = (x) => (Object.assign(opt.cur, x), keepOpt(), setCur());
+  let wait = null;
+  function setKeys(msg) {
+    const L = $('kList'),
+      q = $('kFind').value.trim().toLowerCase();
+    L.textContent = '';
+    $('kMsg').textContent = msg || 'Нажми на клавишу справа и набери новое сочетание. Backspace убирает его.';
+    for (const id in ACT) {
+      if (q && !ACT[id].n.toLowerCase().includes(q)) continue;
+      const b = el('button', {
+        type: 'button',
+        textContent: wait === id ? 'нажми…' : keyOf(id) ? keyName(keyOf(id)) : 'нет',
+        onclick: () => ((wait = wait === id ? null : id), setKeys()),
+      });
+      b.className = 'kb' + (wait === id ? ' on' : keyOf(id) ? '' : ' no');
+      b.dataset.k = id;
+      b.setAttribute('aria-label', ACT[id].n + ': ' + b.textContent);
+      L.append(el('div', { className: 'kr' }, el('span', { textContent: ACT[id].n }), b));
+      if (wait === id) b.focus();
+    }
+  }
+  $('dSet').addEventListener('keydown', (e) => {
+    if (!wait) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = wait;
+    if (e.key === 'Escape') return ((wait = null), setKeys());
+    if (e.key === 'Backspace') {
+      opt.keys[id] = '';
+      wait = null;
+      keepOpt();
+      ribFill();
+      return setKeys(`У «${ACT[id].n}» больше нет клавиши.`);
+    }
+    const h = combo(e);
+    if (!h) return;
+    const bad = badKey(h);
+    if (bad) return setKeys(bad + '. Набери другое сочетание.');
+    const was = hotOf(h);
+    if (was && was !== id) opt.keys[was] = '';
+    opt.keys[id] = h;
+    wait = null;
+    keepOpt();
+    ribFill();
+    setKeys(
+      `${ACT[id].n}: ${keyName(h)}.` +
+        (was && was !== id ? ` Раньше эта клавиша была у «${ACT[was].n}», там убрал.` : ''),
+    );
+  });
+  $('dSet').addEventListener('cancel', (e) => wait && e.preventDefault());
+  $('dSet').addEventListener('close', () => (wait = null));
+  $('dSet').addEventListener('click', (e) => e.target === $('dSet') && $('dSet').close());
+  $('sClose').onclick = () => $('dSet').close();
+  for (const k of ['cur', 'keys', 'view']) $('st-' + k).onclick = () => ((setTab = k), (wait = null), setFill());
+  document.querySelectorAll('#cKind button').forEach((b) => (b.onclick = () => saveCur({ k: b.value })));
+  $('cSize').oninput = () => saveCur({ size: +$('cSize').value });
+  $('cBox').oninput = () => saveCur({ box: +$('cBox').value });
+  $('cW').oninput = () => saveCur({ w: +$('cW').value });
+  $('cColor').oninput = () => saveCur({ color: $('cColor').value });
+  $('cAuto').onclick = () => saveCur({ color: '' });
+  $('cReset').onclick = () => saveCur({ k: 'cross', size: 48, box: 4, w: 1, color: '' });
+  $('kFind').oninput = () => ((wait = null), setKeys());
+  $('kReset').onclick = () => ((opt.keys = {}), (wait = null), keepOpt(), ribFill(), setKeys('Клавиши снова обычные.'));
+  $('sTxt').onclick = () => ((opt.txt = !opt.txt), keepOpt(), ribFill(), setFill());
+  if (opt.cur.k === 'sys') $('ov').style.cursor = 'default';
+
   /* ───────── Лента ───────── */
-  const SVG = (k) => `<svg class="i"><path d="${I[k]}"/></svg>`,
+  const SVG = (k) => `<svg class="i" viewBox="0 0 24 24"><path d="${I[k]}"/></svg>`,
     act = (n, i, f, big) => ({ n, i, f, big });
   const RIB = {
     home: [
-      'Главная',
+      'Чертить',
       [
-        ['Чертить', ['line*', 'pline*', 'rect*', 'circle*', 'arc', 'ellipse', 'polygon', 'hatch', 'text', 'leader']],
-        [
-          'Править',
-          [
-            'move',
-            'copy',
-            'rotate',
-            'mirror',
-            'scale',
-            'offset',
-            'trim',
-            'extend',
-            'erase',
-            'fillet',
-            'chamfer',
-            'stretch',
-            'array',
-            'polar',
-            'break',
-            'join',
-            'explode',
-            'union',
-          ],
-        ],
-        ['Слой', ['@layer']],
-        ['Измерить', ['dist', 'area', 'win']],
+        ['line', 'pline', 'rect', 'circle', 'arc', 'ellipse', 'polygon', 'hatch'],
+        ['text', 'leader'],
+      ],
+    ],
+    edit: [
+      'Править',
+      [
+        ['move', 'copy', 'rotate', 'mirror', 'scale', 'erase'],
+        ['trim', 'extend', 'offset', 'fillet'],
+        [['stretch', 'chamfer', 'array', 'polar', 'break', 'join', 'explode', 'union']],
       ],
     ],
     bld: [
       'Здание',
       [
-        ['Стены и проёмы', ['wall*', 'door*', 'window*', 'gate*']],
-        ['Оси и размеры', ['#COLUMN', 'dim*', 'text', 'area', 'dist']],
-        ['Править', ['move', 'copy', 'erase', 'rotate', 'mirror', 'trim']],
-        ['Слой', ['@layer']],
+        ['wall', 'door', 'window', 'gate'],
+        ['#COLUMN', 'dim', 'area'],
       ],
     ],
     el: [
       'Электрика',
       [
-        [
-          'План',
-          ['#SOCKET', '#SOCKET2', '#SOCKET44', '#SWITCH', '#SWITCH2', '#SWITCHP', '#LAMP', '#LAMPL', '#PANEL', '#JBOX'],
-        ],
-        ['Провода', ['wire*']],
-        ['Схема', ['#QF', '#QFD', '#QS', '#KM', '#PI', '#CABLE', '#GND', '#NODE']],
-        ['Ещё', [act('Все блоки', 'all', () => tab('blk'), 1), act('Расчёт щита', 'pnl', () => panelDlg(), 1)]],
+        ['#SOCKET', '#SOCKET2', '#SWITCH', '#SWITCH2', '#LAMP', '#LAMPL', '#PANEL', '#JBOX'],
+        ['wire'],
+        [act('Все блоки', 'all', () => tab('blk')), act('Расчёт щита', 'pnl', () => panelDlg())],
       ],
     ],
     dim: [
-      'Размеры и текст',
+      'Размеры',
       [
-        ['Размеры', ['dim*', 'dimali*', 'dimrad', 'dimdia', 'dimang']],
-        ['Надписи', ['text*', 'leader*', 'hatch*']],
-        ['Измерить', ['dist', 'area']],
-        ['Слой', ['@layer']],
-      ],
-    ],
-    out: [
-      'Лист и файлы',
-      [
-        ['Лист', [act('Лист и штамп', 'sheet', () => sheet(), 1), act('Проверка', 'chk', () => tab('chk'), 1)]],
-        [
-          'Сохранить',
-          [
-            act('DXF для AutoCAD', 'save', () => saveAs.dxf(), 1),
-            act('PDF', 'save', () => saveAs.pdf(), 1),
-            act('Картинка', 'save', () => saveAs.png(), 1),
-            act('Проект', 'save', () => saveAs.json(), 1),
-          ],
-        ],
-        ['Открыть', [act('Открыть файл', 'win', () => $('fOpen').click(), 1)]],
+        ['dim', 'dimali', 'dimrad', 'dimdia', 'dimang'],
+        ['text', 'leader'],
+        ['dist', 'area'],
       ],
     ],
   };
@@ -2144,75 +2296,90 @@
       for (const n in doc.s.layers) s.append(el('option', { value: n, textContent: n, selected: n === doc.s.cur }));
     });
   }
+  const toolBtn = (k, f) => {
+    const b = el(
+      'button',
+      { type: 'button', innerHTML: SVG(T[k].i), title: hint(T[k].n, 't:' + k), onclick: f || (() => setTool(k)) },
+      el('span', { textContent: T[k].n }),
+    );
+    b.dataset.t = k;
+    return b;
+  };
   function ribFill() {
     const R = $('rib');
     R.textContent = '';
-    const w = el('div', { id: 'tools', className: 'on' });
-    const sb = el(
-      'button',
-      { type: 'button', className: 'big', innerHTML: SVG('ptr'), onclick: () => setTool(null) },
-      el('span', { textContent: 'Выбор' }),
-    );
+    R.classList.toggle('mini', !opt.txt);
+    const w = el('div', { id: 'tools', className: 'on' }),
+      sb = el(
+        'button',
+        { type: 'button', innerHTML: SVG('ptr'), title: 'Выбор (Esc)', onclick: () => setTool(null) },
+        el('span', { textContent: 'Выбор' }),
+      );
     sb.dataset.t = 'sel';
-    w.append(el('div', { className: 'gr' }, el('div', {}, sb), el('small', { textContent: 'Выбор' })));
-    for (const [cap, list] of RIB[rtab][1]) {
-      const g = el('div');
+    w.append(el('div', { className: 'gr' }, sb));
+    for (const list of RIB[rtab][1]) {
+      const g = el('div', { className: 'gr' });
       for (const x of list) {
-        if (x === '@layer') {
+        if (Array.isArray(x)) {
+          // редкие инструменты лежат в меню
+          const b = el(
+            'button',
+            {
+              type: 'button',
+              innerHTML: SVG('more'),
+              title: 'Остальные инструменты',
+              onclick: (e) => {
+                e.stopPropagation();
+                const m = $('mFile');
+                m.textContent = '';
+                m.append(
+                  ...x.map((k) => {
+                    const q = toolBtn(k, () => ((m.hidden = true), setTool(k)));
+                    q.className = 'mi';
+                    return q;
+                  }),
+                );
+                show(m, b);
+              },
+            },
+            el('span', { textContent: 'Ещё' }),
+          );
+          g.append(b);
+        } else if (typeof x === 'object')
           g.append(
-            layerSel(),
             el(
               'button',
-              { type: 'button', innerHTML: SVG('all'), onclick: () => tab('lay') },
-              el('span', { textContent: 'Все слои' }),
+              { type: 'button', innerHTML: SVG(x.i), title: x.n, onclick: x.f },
+              el('span', { textContent: x.n }),
             ),
-          );
-          continue;
-        }
-        let b;
-        if (typeof x === 'object')
-          b = el(
-            'button',
-            { type: 'button', className: x.big ? 'big' : '', innerHTML: SVG(x.i), onclick: x.f },
-            el('span', { textContent: x.n }),
           );
         else if (x[0] === '#') {
           const n = x.slice(1);
-          b = el(
-            'button',
-            {
-              type: 'button',
-              className: 'blk',
-              innerHTML: thumbs(n),
-              title: AC.LIB[n].desc,
-              onclick: () => putBlock(n),
-            },
-            el('span', { textContent: AC.BNAME[n] || n }),
+          g.append(
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'blk',
+                innerHTML: thumbs(n),
+                title: AC.LIB[n].desc,
+                onclick: () => putBlock(n),
+              },
+              el('span', { textContent: AC.BNAME[n] || n }),
+            ),
           );
-        } else {
-          const big = x.endsWith('*'),
-            k = big ? x.slice(0, -1) : x;
-          b = el(
-            'button',
-            {
-              type: 'button',
-              className: big ? 'big' : '',
-              innerHTML: SVG(T[k].i),
-              title:
-                (T[k].a || '')
-                  .split(' ')
-                  .filter((q) => /[А-Я]/.test(q))
-                  .pop() || T[k].n,
-              onclick: () => setTool(k),
-            },
-            el('span', { textContent: T[k].n }),
-          );
-          b.dataset.t = k;
-        }
-        g.append(b);
+        } else g.append(toolBtn(x));
       }
-      w.append(el('div', { className: 'gr' }, g, el('small', { textContent: cap })));
+      w.append(g);
     }
+    w.append(
+      el(
+        'div',
+        { className: 'gr end' },
+        layerSel(),
+        el('button', { type: 'button', innerHTML: SVG('all'), title: 'Слои', onclick: () => tab('lay') }),
+      ),
+    );
     R.append(w);
     for (const k in RIB) $('rt-' + k).setAttribute('aria-selected', String(k === rtab));
     ribLayer();
@@ -2233,6 +2400,7 @@
 
   /* ───────── Панели ───────── */
   const TABS = { prop: 'Свойства', lay: 'Слои', blk: 'Блоки', ai: 'Нейронка', chk: 'Проверка', code: 'Команды' };
+  const AIT = ['ai', 'code', 'chk'];
   let tb = 'prop';
   for (const [k, n] of Object.entries(TABS))
     $('tabs').append(
@@ -2243,6 +2411,8 @@
     for (const q in TABS) {
       $('p-' + q).hidden = q !== k;
       $('t-' + q).setAttribute('aria-selected', String(q === k));
+      // показываем вкладки своей группы: чертёж или нейронка
+      $('t-' + q).hidden = AIT.includes(q) !== AIT.includes(k);
     }
     $('t-' + k).scrollIntoView({ block: 'nearest', inline: 'nearest' });
     panel(true);
@@ -2443,12 +2613,12 @@
         el('button', {
           className: 'ic' + (l.on ? '' : ' off'),
           innerHTML:
-            '<svg class="i"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5"/></svg>',
+            '<svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5"/></svg>',
           onclick: () => exec(`LAYER ${Q(n)} on=${l.on ? 0 : 1}`),
         }),
         el('button', {
           className: 'ic' + (l.lock ? '' : ' off'),
-          innerHTML: '<svg class="i"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+          innerHTML: '<svg class="i" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg>',
           onclick: () => exec(`LAYER ${Q(n)} lock=${l.lock ? 0 : 1}`),
         }),
       );
@@ -2802,15 +2972,13 @@
     else $('pPst').removeAttribute('href');
     if (!pR) return;
     pR.loads.forEach((x, i) =>
-      rows[i]
-        .querySelector('output')
-        .append(
-          el('b', {
-            textContent: `${x.rcd ? 'АВДТ ' : ''}${x.curve}${x.in}, кабель ${x.ph === 3 ? 5 : 3}×${String(x.s).replace('.', ',')}`,
-          }),
-          el('br'),
-          `${n(x.i)} А, ΔU ${n(x.duS, 2)} %, Iк1 ${Math.round(x.ik)} А`,
-        ),
+      rows[i].querySelector('output').append(
+        el('b', {
+          textContent: `${x.rcd ? 'АВДТ ' : ''}${x.curve}${x.in}, кабель ${x.ph === 3 ? 5 : 3}×${String(x.s).replace('.', ',')}`,
+        }),
+        el('br'),
+        `${n(x.i)} А, ΔU ${n(x.duS, 2)} %, Iк1 ${Math.round(x.ik)} А`,
+      ),
     );
     const M = pR.main;
     S.append(
@@ -3249,6 +3417,7 @@
     });
     b('Лист и штамп', 'Рамка по ГОСТ, масштаб подберётся сам', sheet);
     b('Расчёт щита', 'Автоматы, кабели, схема и спецификация', panelDlg);
+    b('Проверить чертёж', 'Дубли, обрывы проводов, наложения', () => tab('chk'));
     b('Открыть файл', 'DXF из AutoCAD, проект JSON или скрипт', () => $('fOpen').click());
     m.append(el('hr'));
     b('Сохранить для AutoCAD', self.claude ? 'DXF внутри архива ZIP' : 'DXF', saveAs.dxf);
@@ -3260,6 +3429,9 @@
       b('Сохранить в мои чертежи', 'Откроется и на телефоне, и на компьютере', cloudSave);
       b('Мои чертежи', '', cloudList);
     }
+    m.append(el('hr'));
+    b('Настройки', 'Курсор, горячие клавиши, вид', () => settings());
+    b('Справка', '', () => $('showHelp').click());
     m.append(el('hr'));
     for (const k in self.ACExamples) b('Пример: ' + self.ACExamples[k].name, '', () => example(k));
     show(m, $('bFile'));
@@ -3531,10 +3703,11 @@
   });
   $('bUndo').onclick = undo;
   $('bRedo').onclick = redo;
+  $('bSet').onclick = () => settings();
   $('bFit').onclick = () => fit();
   $('bAI').onclick = () => ($('main').classList.contains('nop') || tb !== 'ai' ? tab('ai') : panel(false));
   $('xSide').onclick = () => panel(false);
-  $('bPanel').onclick = () => ($('main').classList.contains('nop') ? tab(tb) : panel(false));
+  $('bPanel').onclick = () => ($('main').classList.contains('nop') || AIT.includes(tb) ? tab('prop') : panel(false));
   const roS = new ResizeObserver(size);
   roS.observe(st);
   function start(d) {
@@ -3546,7 +3719,7 @@
       } catch {}
     ribFill();
     tab('prop');
-    if (innerWidth <= 860) panel(false);
+    panel(false);
     theme();
     if (s && s.doc && s.doc.ents && s.doc.ents.length) {
       try {
