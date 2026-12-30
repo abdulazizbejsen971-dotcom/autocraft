@@ -725,6 +725,15 @@ T('щит: схема и спецификация чистые, откат по�
   eq(d.run('LINE 0,0 9,9\nLOAD "а" p=1 len=5\nPANELDRAW').ok, false);
   eq(d.s.panel.loads.length, 0);
 });
+T('щит: ссылка в PST несёт ту же спецификацию', () => {
+  const R = AC.elec.calc(D(fs.readFileSync(path.join(__dirname, '..', 'examples', 'shield.acs'), 'utf8')).s.panel),
+    [base, h] = AC.elec.pst(R).split('#spec='),
+    d = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
+  eq(base, 'https://abdulazizbejsen971-dotcom.github.io/pst/');
+  eq(/^[\w-]+$/.test(h), true);
+  eq(d.rows.filter((r) => r.length === 3), R.spec.map((x) => [x.name, x.unit, x.qty]));
+  eq(d.rows.filter((r) => r.length === 1).length, 3);
+});
 T('большой чертёж быстро', () => {
   const t = Date.now(),
     d = D('FOR i = 0 TO 99\nFOR j = 0 TO 99\nLINE i*5,j*5 i*5+3,j*5+2\nEND\nEND');

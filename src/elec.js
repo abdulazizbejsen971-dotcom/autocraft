@@ -376,6 +376,18 @@
       .map((r) => r.map((c) => (/[;"\n]/.test(c) ? `"${String(c).replace(/"/g, '""')}"` : c)).join(';'))
       .join('\r\n');
 
+  /* ссылка, по которой PST открывает эту спецификацию. Данные стоят после #, на сервер они не уходят */
+  const pst = (R) => {
+    const rows = [];
+    let sec = '';
+    for (const x of R.spec) {
+      if (x.sec !== sec) rows.push([(sec = x.sec)]);
+      rows.push([x.name, x.unit, x.qty]);
+    }
+    const u = new TextEncoder().encode(JSON.stringify({ title: `Щит ${R.name}`, rows }));
+    return 'https://abdulazizbejsen971-dotcom.github.io/pst/#spec=' + btoa(Array.from(u, (c) => String.fromCharCode(c)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+
   /* команды языка */
   const val = (a, ks) => {
     const o = {};
@@ -432,6 +444,6 @@
     },
     'Электрика',
   );
-  AC.elec = { calc, scheme, specSheet, table, csv, TYPES, SEC, IZ, INS, BOXES, TRIP };
+  AC.elec = { calc, scheme, specSheet, table, csv, pst, TYPES, SEC, IZ, INS, BOXES, TRIP };
   return AC;
 });

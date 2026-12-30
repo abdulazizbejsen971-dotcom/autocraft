@@ -2031,6 +2031,8 @@
       pn.loads.forEach((l, i) => rows[i] && e.message.startsWith(`«${l.name || 'Линия ' + (i + 1)}»`) && rows[i].classList.add('bad'));
     }
     for (const b of ['pDraw', 'pSpec', 'pCsv']) $(b).disabled = !pR;
+    if (pR) $('pPst').href = AC.elec.pst(pR);
+    else $('pPst').removeAttribute('href');
     if (!pR) return;
     pR.loads.forEach((x, i) =>
       rows[i].querySelector('output').append(
