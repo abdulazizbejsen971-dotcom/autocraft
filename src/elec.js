@@ -469,7 +469,7 @@
       if (x.sec !== sec) rows.push([(sec = x.sec)]);
       rows.push([x.name, x.unit, x.qty]);
     }
-    const u = new TextEncoder().encode(JSON.stringify({ title: `Щит ${R.name}`, rows }));
+    const u = new TextEncoder().encode(JSON.stringify({ title: R.title || `Щит ${R.name}`, rows }));
     return (
       'https://abdulazizbejsen971-dotcom.github.io/pst/#spec=' +
       btoa(Array.from(u, (c) => String.fromCharCode(c)).join(''))

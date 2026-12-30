@@ -4,7 +4,7 @@
   else root.AutoCraft = factory(root.ACFont);
 })(typeof self !== 'undefined' ? self : this, function (FONT) {
   'use strict';
-  const AC = { version: '1.7.0' };
+  const AC = { version: '1.8.0' };
   const PI = Math.PI,
     TAU = 2 * PI,
     D2R = PI / 180,
@@ -634,7 +634,17 @@
         j++;
       }
       if (q) fail('Не закрыта кавычка');
-      out.push(line.slice(i, j));
+      let t = line.slice(i, j);
+      if (/^\([^()]*,[^()]*\)$/.test(t)) t = t.slice(1, -1); // точка в скобках: (0,0)
+      // нейронки часто ставят пробел после запятой: 0, 0
+      const w = out[out.length - 1];
+      if (
+        out.length > 1 &&
+        w !== undefined &&
+        ((/,$/.test(w) && !/^["']/.test(w)) || (/^,./.test(t) && !/["']$/.test(w)))
+      )
+        out[out.length - 1] += t;
+      else out.push(t);
       i = j;
     }
     return out;
@@ -651,6 +661,8 @@
     }
     return l;
   }
+  const SOFT =
+    /^(ROOM|WIRE|SPEC|DIMCH|КОМНАТА|ПОМЕЩЕНИЕ|ЦЕПЬ|ЦЕПОЧКА|КАБЕЛЬ|ПРОВОД|ТРАССА|ВЕДОМОСТЬ|СПЕЦИФИКАЦИЯ|POLYLINE)$/iu;
   const depth = (l) => {
     let q = '',
       d = 0;
@@ -1713,7 +1725,8 @@
         } else if (nd.k === 'IF') made.push(...execBlock(ctx, evalExpr(nd.s, sc) ? nd.b : nd.e || [], new Scope(sc)));
         else if (nd.k === 'DEF') {
           const w = nd.s.split(/[\s,()]+/).filter(Boolean);
-          if (isCmd(w[0])) fail(`Имя «${w[0]}» занято командой`);
+          // команды, появившиеся позже, не ломают старые скрипты со своим DEF room
+          if (isCmd(w[0]) && !SOFT.test(w[0])) fail(`Имя «${w[0]}» занято командой`);
           ctx.doc.defs.set(w[0], { a: w.slice(1), b: nd.b });
         } else {
           let m, it;
@@ -1762,8 +1775,10 @@
         return [];
       }
     }
-    const tk = tokenize(s),
-      w = tk[0],
+    const tk = tokenize(s);
+    // список с номерами или чёрточками: «1. LINE ...», «- LINE ...»
+    if (/^(\d+[.)]|[-*•])$/.test(tk[0]) && tk[1] && isCmd(tk[1])) tk.shift();
+    const w = tk[0],
       df = ctx.doc.defs.get(w);
     let ids;
     if (df) {
@@ -2062,11 +2077,20 @@
       if (!q || !q.sel) fail(`«${t}» не объект. Нужно #номер, имя, LAST или LAYER:имя`);
       return d.live(q.sel);
     }
+    color() {
+      // номер или слово: red, синий
+      const k = ['color', 'цвет'].find((q) => this.has(q));
+      if (!k) return undefined;
+      const v = String(this.kv[k]).replace(/["']/g, '').toLowerCase();
+      if (!(v in CNAME)) return this.kn(k);
+      this.used.add(k);
+      return CNAME[v];
+    }
     props() {
       const o = {};
       const l = this.ks(['layer', 'слой']);
       if (l !== undefined) o.layer = l;
-      const c = this.kn(['color', 'цвет']);
+      const c = this.color();
       if (c !== undefined) o.col = c;
       const w = this.kn('lw');
       if (w !== undefined) o.lw = w;
@@ -2075,6 +2099,30 @@
       return o;
     }
   }
+  const CNAME = {
+    red: 1,
+    красный: 1,
+    yellow: 2,
+    жёлтый: 2,
+    желтый: 2,
+    green: 3,
+    зелёный: 3,
+    зеленый: 3,
+    cyan: 4,
+    голубой: 4,
+    blue: 5,
+    синий: 5,
+    magenta: 6,
+    фиолетовый: 6,
+    white: 7,
+    black: 7,
+    белый: 7,
+    чёрный: 7,
+    черный: 7,
+    gray: 8,
+    grey: 8,
+    серый: 8,
+  };
   const ltName = (t) => {
     const u = String(t).toUpperCase(),
       n = LTN[u] || u;

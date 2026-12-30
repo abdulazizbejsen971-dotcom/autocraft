@@ -90,7 +90,7 @@
     'Черчение',
   );
   cmd(
-    'PLINE PL ПЛИНИЯ ПЛ',
+    'PLINE PL ПЛИНИЯ ПЛ POLYLINE',
     'PLINE x,y [b=кривизна] x,y ... [C] [w=толщина]',
     'полилиния, b=1 даёт полукруг против часовой',
     function (a) {
@@ -165,7 +165,7 @@
     'круг',
     function (a) {
       const c = a.pt('центр');
-      let r = a.has('d') ? a.len('d') / 2 : a.isPt() ? dist(c, a.pt()) : a.lnum('радиус');
+      let r = a.has('d') ? a.len('d') / 2 : a.has('r') ? a.len('r') : a.isPt() ? dist(c, a.pt()) : a.lnum('радиус');
       if (!(r > 1e-9)) a.need('радиус должен быть больше нуля');
       return [this.add({ ...a.props(), t: 'circle', c, r: rd(r) })];
     },
@@ -387,8 +387,8 @@
     };
     for (const e of d.ents) {
       if (['dim', 'leader', 'hatch', 'text'].includes(e.t) || !d.style(e).on) continue;
-      if (room && e.layer === 'Провода') continue;
-      if (room && e.t === 'insert') {
+      if (room === 1 && /^Провода/.test(e.layer)) continue;
+      if (room === 1 && e.t === 'insert') {
         across(e);
         continue;
       }
@@ -443,7 +443,8 @@
     );
     hs = hs.filter((h) => !hs.some((o) => o !== h && -o.a > -h.a && inPoly(h.lp[0], o.lp)));
     const tb = [];
-    for (const e of d.ents)
+    // дырки под надписи нужны штриховке, на площадь они не влияют
+    for (const e of room ? [] : d.ents)
       for (const t of d.texts(e)) {
         const b = lineBox({ ...t, p: add(t.p, G.mVec(mR(t.rot), [-0.8, -0.8])), w: t.w + 1.6, h: t.h + 1.6 });
         if (b.every((q) => inPoly(q, out.lp)) && !hs.some((h) => inPoly(b[0], h.lp))) tb.push(b);
@@ -459,6 +460,7 @@
     return [cln(out.lp), ...hs.map((h) => cln(h.lp)), ...tb.map((b) => b.map(rp))];
   }
   AC.trace = trace;
+  AC.loopArea = (l) => Math.abs(area(l[0])) - l.slice(1).reduce((s, x) => s + Math.abs(area(x)), 0);
   const loopOf = (e) => {
     const p = pathOf(e);
     if (!p || (!p.closed && !(p.segs.length > 1 && near(sPt(p.segs[0], 0), sPt(p.segs[p.segs.length - 1], 1)))))
@@ -1731,6 +1733,7 @@
         t = a.len('t');
       if (p.length < 2) a.need('нужно минимум две точки');
       if (!(t > 0)) a.need('укажи толщину t=');
+      small(this, a, t, 20, 'Толщина стены', 200);
       const o = a.props(),
         ly = o.layer || 'Стены';
       if (c) p.push(p[0]);
@@ -1776,20 +1779,43 @@
     if (l.length) d.swap(H[0].id, { ...H[0], loops: wallFill(l.map(loopOf)) });
     d.del(H.slice(l.length ? 1 : 0).map((e) => e.id));
   }
+  /* Комната в метрах или проём 0.9: частая ошибка. Молча чертить такое нельзя */
+  function small(d, a, v, min, what, ex) {
+    const M = AC.mOf(d);
+    if (M >= 20 && v * M < min)
+      a.need(`${what} ${fnum(v * M)} мм, это слишком мало. Пиши в миллиметрах, например ${ex}`);
+  }
+  function toWall(d, p, k, sc) {
+    const Ls = d.ents.filter((e) => e.layer === 'Стены' && e.t === 'pline' && e.closed).map((e) => loopPts(loopOf(e)));
+    let b = null;
+    for (const q of Ls)
+      q.forEach((z, i) => {
+        const s = L(z, q[(i + 1) % q.length]),
+          n = sNear(s, p);
+        if (dist(s.a, s.b) > 1e-6 && (!b || n.d < b.d - 1e-9)) b = { ...n, s };
+      });
+    const M = AC.mOf(d);
+    if (!b || b.d * M > Math.max(1000, 10 * M)) fail(`Рядом с точкой ${AC.big(d, p)} нет стены, wall=1 не подходит`);
+    if (windIn(Ls)(p)) fail(`Точка ${AC.big(d, p)} внутри стены. Дай точку в комнате рядом со стеной`);
+    const u = unit(sub(b.s.b, b.s.a)),
+      n = crs(u, sub(p, b.p)) >= 0 ? [-u[1], u[0]] : [u[1], -u[0]];
+    return { p: rp(add(b.p, mul(n, (BACK[k] || 0) * sc))), rot: rd(norm(ang(n)) / D2R - 90 + 360) % 360 };
+  }
   function hole(d, a, w) {
+    small(d, a, w, 200, 'Ширина проёма', 900);
     // найти стену под точкой, её толщину и направление, вырезать проём
     let p = a.pt('середина проёма на стене');
     const W = d.ents.filter((e) => e.layer === 'Стены' && e.t === 'pline' && e.closed),
       Ls = W.map((e) => loopPts(loopOf(e))),
       f = windIn(Ls);
     if (!f(p)) {
-      // ткнули в грань или чуть мимо: берём ближайшую стену не дальше 5 мм
+      // ткнули в грань или чуть мимо: берём ближайшую стену не дальше 2,5 мм листа
       let b = null;
       for (const q of Ls)
         q.forEach((z, i) => {
           const s = L(z, q[(i + 1) % q.length]),
             n = sNear(s, p);
-          if (n.d <= 5 && (!b || n.d < b.d - 1e-9)) {
+          if (n.d <= 2.5 && (!b || n.d < b.d - 1e-9)) {
             const u = unit(sub(s.b, s.a));
             for (const k of [0.05, -0.05]) {
               const t = add(n.p, [-u[1] * k, u[0] * k]);
@@ -2076,7 +2102,7 @@
       const n = a.str('имя слоя');
       if (!n.trim()) a.need('пустое имя');
       const o = {},
-        c = a.kn(['color', 'цвет']),
+        c = a.color(),
         w = a.kn('lw'),
         t = a.ks('lt'),
         on = a.kn('on'),
@@ -2142,8 +2168,8 @@
   );
   cmd(
     'INSERT I ВСТАВИТЬ ВСТАВКА ВС',
-    'INSERT блок x,y [rot=] [s=масштаб] [mirror=1] [ТЕГ="значение" ...]',
-    'вставить блок из библиотеки или свой; список: LISTBLOCKS',
+    'INSERT блок x,y [wall=1] [rot=] [s=масштаб] [mirror=1] [ТЕГ="значение" ...]',
+    'вставить блок из библиотеки или свой; список: LISTBLOCKS; wall=1 прижимает розетку, выключатель, щит к ближайшей стене и сам поворачивает, точку давай внутри комнаты рядом со стеной',
     function (a) {
       const n = a.str('имя блока'),
         k = this.s.blocks[n]
@@ -2157,6 +2183,7 @@
       const ps = a.pts();
       if (!ps.length) a.need('не хватает: точка вставки');
       const o = a.props(),
+        wl = a.kn('wall', 0),
         rot = a.kn('rot', 0),
         s = a.kn('s', 1),
         mi = a.kn('mirror', 0),
@@ -2169,7 +2196,9 @@
           if (!T.includes(t)) fail(`У блока ${k} нет поля ${t}. Есть: ${T.join(', ') || 'нет полей'}`);
           at[t] = a.ks(q);
         }
-      return ps.map((p) => this.add({ ...o, t: 'insert', b: k, p, rot, sx: mi ? -s : s, sy: s, at }));
+      return ps.map((p) =>
+        this.add({ ...o, t: 'insert', b: k, ...(wl ? toWall(this, p, k, s) : { p, rot }), sx: mi ? -s : s, sy: s, at }),
+      );
     },
     'Блоки',
   );
@@ -2188,6 +2217,7 @@
           s[k] = v;
         }
       }
+      for (const k of ['m', 'масштаб']) if (a.has(k)) a.kv[k] = String(a.kv[k]).replace(/^["']?1:(\d+)["']?$/, '$1');
       const m = a.kn(['m', 'масштаб']);
       if (m !== undefined) {
         if (!(m > 0 && m <= 1e5)) a.need('m больше нуля, например m=100 для 1:100');
@@ -2236,7 +2266,7 @@
         S2 = (v) => `${fnum(v * M * M)}${M > 1 ? ` (${fnum((v * M * M) / 1e6)} м²)` : ''}`;
       if (a.word('AT')) {
         const p = a.pt(),
-          l = trace(this, p, 1) || trace(this, p);
+          l = trace(this, p, 1) || trace(this, p, 2);
         if (!l) fail('Нет замкнутого контура');
         c.log.push(`Площадь ${S2(Math.abs(area(l[0])) - l.slice(1).reduce((s, x) => s + Math.abs(area(x)), 0))}`);
         return [];
@@ -2277,11 +2307,17 @@
     'CHECK',
     'найти ошибки: дубли, обрывы проводов, наложение текста, выход за рамку',
     function (a, c) {
-      const r = this.check();
+      const r = this.check(),
+        n = {};
       c.log.push(
         ...(r.length
-          ? r.map((x) => `${{ err: 'ОШИБКА', warn: 'ВНИМАНИЕ', info: 'заметка' }[x.lv]}: ${x.msg}`)
+          ? r
+              .filter((x) => (n[x.code] = (n[x.code] || 0) + 1) <= 6)
+              .map((x) => `${{ err: 'ОШИБКА', warn: 'ВНИМАНИЕ', info: 'заметка' }[x.lv]}: ${x.msg}`)
           : ['Проверка чистая: замечаний нет']),
+        ...Object.keys(n)
+          .filter((k) => n[k] > 6)
+          .map((k) => `... и ещё ${n[k] - 6} таких же замечаний (${k})`),
       );
       return [];
     },
@@ -2354,6 +2390,14 @@
     if (!E.length) {
       P('info', 'empty', 'Чертёж пустой', []);
       return out;
+    }
+    if (AC.mOf(this) === 1) {
+      // план в настоящих мм без масштаба: цифры и блоки выйдут крошечными
+      const z = E.find((e) => e.layer === 'Стены' && ((b) => Math.max(b[2] - b[0], b[3] - b[1]) > 1500)(this.bbox(e)));
+      if (z)
+        P('err', 'scale', 'Стены больше 1,5 м прямо на листе. Похоже, забыт масштаб: в начале поставь SET m=100', [
+          z.id,
+        ]);
     }
     const seen = new Map();
     for (const e of E) {

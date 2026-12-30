@@ -99,6 +99,7 @@
       (a) =>
         s[a.length];
   const I = {
+    spec: 'M4 4h16v16H4zM4 9h16M4 14h16M15 4v16',
     pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6',
     img: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
     prj: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
@@ -364,7 +365,29 @@
       a: 'WIRE ПРОВОД',
       live: 1,
       s: (a) => p(a.length ? 'Следующая точка' : 'Откуда идёт провод', { fin: a.length > 1 }),
-      many: (a) => a.length > 1 && 'PLINE ' + a.map(F).join(' ') + ' layer=Провода',
+      many: (a) => a.length > 1 && `WIRE ${a.map(F).join(' ')} straight=1${mem.cab ? ` cable=${Q(mem.cab)}` : ''}`,
+      opts: () => [
+        el(
+          'label',
+          {},
+          'Кабель',
+          pick(
+            [['', 'не указан'], ...['3×1,5', '3×2,5', '3×4', '3×6', '5×2,5', '5×4', '5×6'].map((v) => [v, v])],
+            mem.cab || '',
+            (v) => ((mem.cab = v), args.length > 1 && grow(() => tool.many(args))),
+          ),
+        ),
+      ],
+    },
+    spec: {
+      n: 'Ведомость на чертёж',
+      i: 'spec',
+      s: seq(p('Левый верхний угол таблицы')),
+      cmd: (a) => {
+        const o = vPar();
+        return a[0] && `SPEC ${F(a[0])} k=${+o.k.toFixed(3)} drop=${o.drop} what=${o.what}`;
+      },
+      one: 1,
     },
     g3: 'Правка',
     move: {
@@ -2301,7 +2324,14 @@
         ['План', ['#SOCKET', '#SOCKET2', '#SOCKET44', '#SWITCH', '#SWITCH2', '#LAMP', '#LAMPL', '#PANEL', '#JBOX']],
         ['Провода', ['wire*']],
         ['Схема', ['#QF', '#QFD', '#QS', '#KM', '#PI', '#CABLE', '#GND', '#NODE']],
-        ['Ещё', [act('Все блоки', 'all', () => tab('blk'), 1), act('Расчёт щита', 'pnl', () => panelDlg(), 1)]],
+        [
+          'Ещё',
+          [
+            act('Все блоки', 'all', () => tab('blk'), 1),
+            act('Расчёт щита', 'pnl', () => panelDlg(), 1),
+            act('Ведомость и цены', 'spec', () => specDlg(), 1),
+          ],
+        ],
       ],
     ],
     dim: [
@@ -3201,6 +3231,54 @@
   };
   $('pClose').onclick = () => $('dPanel').close();
 
+  /* ───────── Ведомость с плана ───────── */
+  const vPar = () => ({
+    k: 1 + Math.max(0, +$('vK').value.replace(',', '.') || 0) / 100,
+    drop: Math.max(0, +$('vD').value.replace(',', '.') || 0),
+    what: $('vW').value,
+  });
+  function specDlg() {
+    const o = doc.s.spec || {};
+    if (o.k) $('vK').value = String(+((o.k - 1) * 100).toFixed(1)).replace('.', ',');
+    if (o.drop !== undefined) $('vD').value = String(o.drop).replace('.', ',');
+    if (o.what) $('vW').value = o.what;
+    vFill();
+    if (!$('dSpec').open) $('dSpec').showModal();
+  }
+  let vR = null;
+  function vFill() {
+    const T = $('vList');
+    T.textContent = '';
+    try {
+      vR = AC.plan.list(doc, { ...vPar(), name: title });
+    } catch (e) {
+      vR = null;
+      T.append(el('p', { textContent: e.message }));
+    }
+    for (const b of ['vPut', 'vCsv']) $(b).disabled = !vR;
+    if (!vR) return $('vPst').removeAttribute('href');
+    $('vPst').href = AC.elec.pst(vR);
+    const tb = el('table');
+    for (const x of vR.spec)
+      tb.append(
+        el(
+          'tr',
+          {},
+          el('td', { textContent: x.name }),
+          el('td', { textContent: AC.fnum(x.qty) }),
+          el('td', { textContent: x.unit }),
+        ),
+      );
+    T.append(tb);
+  }
+  for (const i of ['vK', 'vD', 'vW']) $(i).oninput = vFill;
+  $('vClose').onclick = () => $('dSpec').close();
+  $('vCsv').onclick = () => give(fname() + ' ведомость.csv', new TextEncoder().encode(AC.elec.csv(vR)));
+  $('vPut').onclick = () => {
+    $('dSpec').close();
+    setTool('spec');
+  };
+
   /* ───────── Штамп ───────── */
   function sheet() {
     const s = doc.s.sheet,
@@ -3502,6 +3580,7 @@
     });
     b('Лист и штамп', 'Рамка по ГОСТ, масштаб подберётся сам', sheet);
     b('Расчёт щита', 'Автоматы, кабели, схема и спецификация', panelDlg);
+    b('Ведомость и цены', 'Посчитать розетки, кабель, двери с плана и открыть в PST', specDlg);
     b('Проверить чертёж', 'Дубли, обрывы проводов, наложения', () => tab('chk'));
     b('Открыть файл', 'DXF из AutoCAD, проект JSON или скрипт', () => $('fOpen').click());
     m.append(el('hr'));

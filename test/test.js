@@ -830,5 +830,103 @@ T('все блоки электрики ставятся', () => {
   ])
     eq(mk(NW + 'INSERT ' + n + ' 0,0').ents.length, 1, n);
 });
+T('площадь комнаты не зависит от надписи внутри', () => {
+  const d = mk(NW + 'WALL 0,0 5000,0 5000,4000 0,4000 C t=200\nTEXT 2500,2000 "Кухня" h=3.5 al=mc');
+  eq(d.preview('AREA AT 1000,1000').log, ['Площадь 18240000 (18,24 м²)']);
+});
+T('частые ошибки нейронок понимаются', () => {
+  eq(mk('1. LINE 0, 0 10, 0\n- CIRCLE (5,5) r=3\n* POLYLINE 0,0 5,5 9,0').ents.length, 3);
+  eq(mk('LINE 0,0 9,0 color=red').ents[0].col, 1);
+  eq(mk('SET m=1:50').s.set.m, 50);
+  eq(mk('TEXT 0,0 "а, б" h=5').ents[0].s, 'а, б');
+});
+T('размеры в метрах не проходят молча', () => {
+  const d = new AC.Doc();
+  if (d.run(NW + 'WALL 0,0 6000,0 t=0.2').ok) throw Error('стена 0,2 мм прошла');
+  if (d.run(NW + 'WALL 0,0 6000,0 t=200\nDOOR 3000,0 w=0.9').ok) throw Error('дверь 0,9 мм прошла');
+  if (
+    !mk('NEW\nWALL 0,0 6000,0 t=200')
+      .check()
+      .some((x) => x.code === 'scale')
+  )
+    throw Error('забытый масштаб не найден');
+});
+T('wall=1 прижимает блок к стене с любой стороны', () => {
+  const d = mk(
+    NW +
+      'WALL 0,0 6000,0 6000,4000 0,4000 C t=200\nINSERT SOCKET 1000,300 300,2000 1000,3700 5700,2000 wall=1\nINSERT PANEL 5000,400 wall=1',
+  );
+  eq(
+    d.ents.filter((e) => e.t === 'insert').map((e) => [e.p, e.rot]),
+    [
+      [[10, 1], 0],
+      [[1, 20], 270],
+      [[10, 39], 180],
+      [[59, 20], 90],
+      [[50, 3.5], 0],
+    ],
+  );
+});
+const RM = NW + 'WALL 0,0 6000,0 6000,4000 0,4000 C t=200\n';
+T('ROOM сам пишет площадь', () => {
+  eq(
+    mk(RM + 'ROOM 3000,2000 "Кухня" num=1')
+      .ents.filter((e) => e.t === 'text')
+      .map((e) => e.s),
+    ['1. Кухня', '22,04 м²'],
+  );
+});
+T('DIMCH: цепочка и общий размер', () => {
+  const d = mk(RM + 'DIMCH 6000,0 0,0 2500,0 0,-1000 total=1');
+  eq(
+    d
+      .describe()
+      .match(/размер \[Размеры\] \d+/g)
+      .map((s) => +s.split(' ').pop())
+      .sort((a, b) => a - b),
+    [2500, 3500, 6000],
+  );
+});
+T('WIRE: ровные углы, край значка, слой по сечению, метры', () => {
+  const d = mk(RM + 'a = INSERT LAMP 3000,2000\nb = INSERT SOCKET 1000,300 wall=1\nWIRE b a cable="3x1.5"'),
+    w = d.ents.find((e) => /^Провода/.test(e.layer));
+  eq(w.layer, 'Провода 3×1,5');
+  eq(w.p, [
+    [10, 6],
+    [10, 20],
+    [27, 20],
+  ]);
+  eq(
+    d.preview('SPEC k=1').log.find((x) => /Кабель ВВГ/.test(x)),
+    'Кабель ВВГнг(А)-LS 3×1,5: 4 м',
+  );
+  eq(
+    d.check().filter((x) => x.code === 'open' || x.code === 'gap'),
+    [],
+  );
+});
+T('WIRE между розетками одной стены не идёт внутри стены', () => {
+  const d = mk(RM + 'INSERT SOCKET 1000,300 3000,300 wall=1\nWIRE BLOCK:SOCKET');
+  if (!d.ents.some((e) => e.layer === 'Провода' && e.p.length === 4 && e.p[1][1] > 5)) throw Error('провод в стене');
+});
+T('слой кабеля переживает DXF, ведомость та же', () => {
+  const d = mk(RM + 'a = INSERT LAMP 3000,2000\nb = INSERT SOCKET 1000,300 wall=1\nWIRE b a cable="3x1.5"'),
+    e = AC.fromDXF(Buffer.from(AC.toDXF(d)));
+  eq(AC.plan.list(e, { k: 1 }).spec, AC.plan.list(d, { k: 1 }).spec);
+});
+T('розетка на двери находится проверкой', () => {
+  if (
+    !mk(RM + 'DOOR 3000,0 w=900\nINSERT SOCKET 2400,300 wall=1')
+      .check()
+      .some((x) => x.code === 'door')
+  )
+    throw Error('не нашёл');
+});
+T('старый скрипт со своим DEF room работает', () => eq(mk('DEF room x\nCIRCLE x,0 1\nEND\nroom 5').ents.length, 1));
+T('ссылка в PST несёт строки плана', () => {
+  const u = AC.elec.pst(AC.plan.list(mk(RM + 'INSERT LAMP 3000,2000'))),
+    j = JSON.parse(Buffer.from(u.split('#spec=')[1], 'base64url').toString());
+  eq(j.rows, [['Электроустановочные изделия и светильники'], ['Светильник потолочный', 'шт.', 1]]);
+});
 console.log(`Тестов прошло ${ok}, упало ${bad}`);
 process.exit(bad ? 1 : 0);

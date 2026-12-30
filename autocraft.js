@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* AutoCraft: консоль и MCP сервер. Нужен только Node 18+.
    node autocraft.js run чертёж.acs -o чертёж.dxf,чертёж.pdf,чертёж.png
+   node autocraft.js run план.acs -o кухня.png --box 0,0,5000,4000   приблизить кусок
    node autocraft.js panel щит.acs -o папка/щит   схема, спецификация и CSV сразу
    node autocraft.js help [команда|блоки|штамп]
    node autocraft.js mcp [--root папка] */
@@ -11,12 +12,13 @@ const fs = require('fs'),
 const LV = { err: 'ОШИБКА', warn: 'ВНИМАНИЕ', info: 'заметка' },
   issues = (d) => {
     const r = d.check();
-    return r.length
-      ? r
-          .slice(0, 60)
-          .map((x) => `${LV[x.lv]}: ${x.msg}`)
-          .join('\n') + (r.length > 60 ? `\n... ещё ${r.length - 60}` : '')
-      : 'Проверка чистая: замечаний нет';
+    if (!r.length) return 'Проверка чистая: замечаний нет';
+    // одинаковых замечаний показываем не больше шести, остальные считаем
+    const n = {},
+      o = [];
+    for (const x of r) if ((n[x.code] = (n[x.code] || 0) + 1) <= 6) o.push(`${LV[x.lv]}: ${x.msg}`);
+    for (const c in n) if (n[c] > 6) o.push(`... и ещё ${n[c] - 6} таких же замечаний (${c})`);
+    return o.join('\n');
   };
 function save(d, f, o = {}) {
   const x = path.extname(f).toLowerCase();
@@ -31,8 +33,10 @@ function save(d, f, o = {}) {
             ? AC.toPNG(d, { dpi: 200, ...o })
             : x === '.json'
               ? JSON.stringify(d)
-              : null;
-  if (!b) throw new AC.Err(`Не знаю формат «${x}». Есть: .dxf .pdf .png .svg .json`);
+              : x === '.csv'
+                ? AC.elec.csv(AC.plan.list(d))
+                : null;
+  if (!b) throw new AC.Err(`Не знаю формат «${x}». Есть: .dxf .pdf .png .svg .json .csv`);
   fs.mkdirSync(path.dirname(path.resolve(f)), { recursive: true });
   fs.writeFileSync(f, b);
   return `${f} (${Math.round(b.length / 1024) || 1} КБ)`;
@@ -53,6 +57,12 @@ function open(f) {
   d.log = r.log;
   return d;
 }
+/* область в тех же мм, что и в командах */
+const boxOf = (d, b) => {
+  if (b.length !== 4 || !b.every(isFinite)) throw new AC.Err('Область это четыре числа: x1,y1,x2,y2');
+  const M = AC.mOf(d);
+  return [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])].map((v) => v / M);
+};
 module.exports = { AC, save, open, issues };
 if (require.main !== module) return;
 const [, , cmd, ...rest] = process.argv,
@@ -67,6 +77,7 @@ else
     else if (cmd === 'run' || cmd === 'check' || cmd === 'convert') {
       const out = opt('-o'),
         src = opt('--open'),
+        bx = opt('--box'),
         color = rest.includes('--color');
       if (color) rest.splice(rest.indexOf('--color'), 1);
       let d;
@@ -87,7 +98,9 @@ else
       if (d.skipped && Object.keys(d.skipped).length) console.log('Не понял и пропустил:', d.skipped);
       console.log(d.summary());
       if (!(d.log || []).some((l) => /Проверка чистая|^(ОШИБКА|ВНИМАНИЕ)/.test(l))) console.log(issues(d));
-      if (out) for (const o of out.split(',')) console.log('Сохранено:', save(d, o, { color }));
+      if (out)
+        for (const o of out.split(','))
+          console.log('Сохранено:', save(d, o, { color, ...(bx ? { box: boxOf(d, bx.split(',').map(Number)) } : {}) }));
     } else if (cmd === 'panel') {
       const out = opt('-o') || 'щит',
         f = rest[0];
@@ -181,7 +194,7 @@ function mcp() {
       view: {
         d: 'Посмотреть чертёж картинкой, чтобы проверить себя. Можно приблизить область.',
         s: S({
-          box: { type: 'array', items: { type: 'number' }, description: 'x1,y1,x2,y2 в мм' },
+          box: { type: 'array', items: { type: 'number' }, description: 'x1,y1,x2,y2 в тех же мм, что в командах' },
           width: { type: 'number', description: 'ширина в пикселях, до 2400' },
           color: { type: 'boolean' },
         }),
@@ -192,16 +205,7 @@ function mcp() {
             data: AC.toPNG(d, {
               width: Math.min(2400, a.width || 1600),
               color: a.color,
-              ...(a.box && a.box.length === 4
-                ? {
-                    box: [
-                      Math.min(a.box[0], a.box[2]),
-                      Math.min(a.box[1], a.box[3]),
-                      Math.max(a.box[0], a.box[2]),
-                      Math.max(a.box[1], a.box[3]),
-                    ],
-                  }
-                : {}),
+              ...(a.box && a.box.length === 4 ? { box: boxOf(d, a.box) } : {}),
             }).toString('base64'),
           },
         ],
@@ -216,7 +220,7 @@ function mcp() {
         },
       },
       files: {
-        d: 'Сохранить или открыть файл. Форматы сохранения: .dxf (AutoCAD), .pdf, .png, .svg, .json (проект). Открывает .dxf, .json, .acs.',
+        d: 'Сохранить или открыть файл. Форматы сохранения: .dxf (AutoCAD), .pdf, .png, .svg, .json (проект), .csv (ведомость с плана для PST). Открывает .dxf, .json, .acs.',
         s: S({ save: { type: 'array', items: { type: 'string' } }, open: str('путь к файлу') }),
         f: (a) => {
           const o = [];

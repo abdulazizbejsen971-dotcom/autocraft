@@ -1600,7 +1600,7 @@
             lock: !!(V(r, 70, 0) & 4),
             lt: ltm(X(r, 6)) || 'CONTINUOUS',
             lw: lw >= 0 ? lw / 100 : 0.25,
-            net: !!(def && def.net),
+            net: !!(def && def.net) || /^Провода/.test(n),
           });
       }
       if (r.sec === 'TABLES' && r.n === 'DIMSTYLE')

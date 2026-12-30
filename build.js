@@ -9,9 +9,10 @@ const zlib = require('zlib');
 
 const ROOT = __dirname;
 const DIST = path.join(ROOT, 'dist');
-const ENGINE = ['font.js', 'core.js', 'cmds.js', 'lib.js', 'elec.js', 'dxfbase.js', 'io.js', 'help.js'];
+const ENGINE = ['font.js', 'core.js', 'cmds.js', 'lib.js', 'elec.js', 'plan.js', 'dxfbase.js', 'io.js', 'help.js'];
 const EXAMPLES = {
   shop: ['Цех 48×24 м, план', 'workshop.acs'],
+  flat: ['Квартира, розетки и свет', 'kvartira.acs'],
   shield: ['Щит дома с расчётом', 'shield.acs'],
   ktp: ['Подстанция 2КТП-630/10/0,4', 'ktp-630.acs'],
   flange: ['Фланец', 'flange.acs'],
